@@ -12,6 +12,7 @@ The approved direction and its prototype are in [docs/design/APPROVED.md](docs/d
 2. **Judge a line where it lives.** The resume stays whole, and marks, reasons and choices sit beside the line they are about.
 3. **Marks help, they don't grade.** Margin marks are graphite, and each lost mark says what to fix. Red is for the cover and for real errors.
 4. **Say what happened.** Refused suggestions are listed with their reason. A step that failed says so and offers a way on.
+   "Nothing left to decide" appears only when there was something to decide.
 5. **No shortcuts past a decision.** There is no "accept all", no predicted interview chance and no single match score.
 
 ## Tokens
@@ -71,7 +72,23 @@ All self-hosted under the SIL Open Font License, 127 KB together. The base line 
 | Letter | A draft in pencil. Inking it unlocks the download |
 | Interview | Questions, and the terms you ruled out |
 | Versions | Named copies kept in this browser |
-| Keys | Your own key for this session. The loan slip and stub appear only when `DONATIONS_ENABLED` is on |
+| Keys | Your own key for this session, and the companies we take keys from. The loan slip and stub appear only when `DONATIONS_ENABLED` is on |
+
+### When there are no suggestions
+
+| What happened | What the bar says | Way on |
+|---|---|---|
+| Still running | "Reading and marking. You can read along." | |
+| Waiting for a limit | "The suggestions are waiting for the limit to clear. They try again by themselves." | Your own key |
+| Limit reached, too many requests, connection lost, page closed | "No suggestions yet:" and which one | Try again |
+| Failed | "The suggestions step failed, so there are none to show." | Try again |
+| All refused | "All 5 suggestions failed our honesty check, so there is nothing to show." They are listed below | Ask again |
+| None offered | "The model suggested no changes to this resume." | Ask again |
+
+### The loan slip
+
+The order is fixed: what lending means, the key, what this company costs and does with prompts, the daily limit, the warning
+about the donor's account, consent. A company that bills clears any tick made before its costs were on the page.
 
 Pages live in the address after `#`, so Back works and a reload returns to the same page.
 
@@ -80,7 +97,9 @@ Pages live in the address after `#`, so Back works and a reload returns to the s
 - **375 px:** suggestions come one line at a time, with three choices at the thumb: "Keep mine", "Use this", "Write my own".
   "Show me the page" is always there. The parser page shows one side at a time.
 - **768 px:** the page view. Marks sit above their line and notes below it.
-- **1440 px:** three columns: marks, resume (680 px at most), notes.
+- **1440 px:** three columns: marks, resume (680 px at most), notes. The resume sets the spacing. Marks and notes are placed beside
+  their line and never stretch it. Each note is one line: "Ink it", "Rub it out", "Why". Only the active one unfolds, starting with
+  the first and moving on after each decision. Notes it covers step aside until it folds.
 
 ## Motion
 
@@ -94,7 +113,7 @@ Everything is in `public/static/js/motion.js` and animates only `transform`, `op
 | Pencil is rubbed out | You reject | 300 ms, three short strokes |
 | Kept words travel | You compare your line with ours | 460 ms, `(.77,0,.175,1)`. New words rise in 260 ms, old ones leave in 180 ms |
 | Next line | A decision on a phone | Out 150 ms, in 260 ms |
-| Stub tears off | Groq accepts a lent key | 520 ms, `(.77,0,.175,1)` |
+| Stub tears off | A lent key passes its test | 520 ms, `(.77,0,.175,1)` |
 | Buttons give | Press | 140 ms, scale 0.97 |
 
 While waiting, nothing loops. Finished steps show a tick and their real time, and running ones count up.
@@ -109,6 +128,7 @@ Target: WCAG 2.2 AA.
 - Everything works from the keyboard. With focus inside a pencilled line, `A` inks it, `R` rubs it out and `E` opens it for
   writing. The keys do nothing elsewhere or while typing.
 - Focus is a 3 px outline: ink on paper, white on red. After a decision, focus moves to that line's Undo.
+- Focus never lands on a note that is covered: reaching one folds the note above it.
 - Main targets are 44 px. Links beside a line are at least 24 px. The three phone choices are 84 px.
 - Steps, decisions and errors go to a polite live region. Suggested, removed and blank text has hidden words for screen readers.
 - The parser page describes each problem in words beside the line. The boxes on the picture only repeat it.

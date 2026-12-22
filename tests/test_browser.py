@@ -19,9 +19,10 @@ from docx import Document
 pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import Error, expect, sync_playwright
 
-from src import placeholders
+from src import placeholders, providers
 from src.docx_editor import DocxEditor
 from tests.conftest import SAMPLES, groq_key
+from tests.fake_providers import KEYS
 from tests.live import running
 from tests.test_honesty import BLANK, FINE
 
@@ -41,8 +42,10 @@ def chromium():
         browser.close()
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture
 def site():
+    """A fresh app for each test. When they shared one, its rate limit counted every test as one
+    visitor, and whichever ran after the 90th call in ten minutes got no suggestions."""
     with running() as url:
         yield url
 
@@ -224,6 +227,130 @@ def test_waiting_and_compare_screens(visit, width):
 
 
 # -- one behaviour each ----------------------------------------------------
+
+
+def suggest(*rows) -> dict:
+    return {"suggestionoutput": {"suggestions": [
+        {"section": "Experience", "original_text": old, "replacement_text": new, "reason": "", "question": ""} for old, new in rows
+    ]}}
+
+
+REPORTS = "Made monthly delivery performance reports for the operations team."
+
+
+@pytest.mark.parametrize("width", [375, 1440])
+@pytest.mark.parametrize("case,words", [
+    ("failed", "The suggestions step failed"),
+    ("busy", "No suggestions yet: the limit is reached"),
+    ("too_many", "No suggestions yet: too many requests came from this connection"),
+    ("refused", "The one suggestion failed our honesty check"),
+    ("none", "The model suggested no changes"),
+])
+def test_missing_suggestions_say_why_and_can_be_asked_for_again(visit, width, case, words):
+    """The page must never call a failed, limited or refused step "nothing left to decide"."""
+    options = {
+        "failed": {"fail": "suggestionoutput"}, "busy": {"busy": "suggestionoutput", "retry": "90"}, "too_many": {},
+        "refused": {"answers": suggest((REPORTS, "Led monthly delivery performance reports for the operations team."))},
+        "none": {"answers": suggest()},
+    }[case]
+    with running(**options) as url:
+        page = visit(url, width)
+        fill_sample(page)
+        limiter = url.app.extensions["resume_optimizer"].limiter
+        check = limiter.check
+        if case == "too_many":
+            limiter.check = lambda bucket, client: 200 if bucket == "analyze" else check(bucket, client)
+        page.click("#submit")
+        case_bar = page.locator("#case")
+        expect(case_bar).to_contain_text(words, timeout=20000)
+        expect(case_bar).not_to_contain_text("Nothing left to decide")
+        expect(case_bar).not_to_contain_text("0 in pencil")
+        expect(page.locator("#live")).not_to_contain_text("0 suggestions")
+        if case == "too_many":
+            expect(page.locator(".band")).to_contain_text("Try again in about 4 minutes")
+            expect(page.locator(".band")).not_to_contain_text("your own key")
+        no_sideways_scroll(page)
+        shot(page, f"17-no-suggestions-{case}")
+        page.goto(url)
+        expect(page.locator("#resume-last")).to_contain_text(words)
+        page.get_by_role("button", name="Carry on").click()
+        limiter.check = check
+        url.app.extensions["resume_optimizer"].pool._store._data.clear()  # the limit has passed
+        url.mock.update(fail="", busy="", answers={})
+        page.locator("#case").get_by_role("button", name=re.compile("again for suggestions")).click()
+        expect(case_bar).to_contain_text("7 in pencil", timeout=15000)
+
+
+def test_a_wait_for_the_limit_is_described_as_a_wait(visit):
+    with running(busy="suggestionoutput", retry="12") as url:
+        page = visit(url)
+        fill_sample(page)
+        page.click("#submit")
+        expect(page.locator("#case")).to_contain_text("waiting for the limit to clear", timeout=20000)
+        expect(page.locator(".band")).to_contain_text("It tries again by itself")
+        url.mock["busy"] = ""
+        expect(page.locator("#case")).to_contain_text("7 in pencil", timeout=20000)
+
+
+def test_a_check_reopened_mid_run_says_it_was_interrupted(visit):
+    with running(delay="3") as url:
+        page = visit(url)
+        fill_sample(page)
+        page.click("#submit")
+        expect(page.locator("#case")).to_contain_text("Reading and marking")
+        expect(page.locator(".sheet")).to_contain_text("89 / 100")
+        page.reload()
+        expect(page.locator("#case")).to_contain_text("the page was closed too soon")
+
+
+def test_notes_never_stretch_the_resume(visit, site):
+    """The gap between two resume lines is the same with notes, without them and after a decision."""
+    page = visit(site)
+    open_book(page)
+    page.evaluate("document.fonts.ready")
+    stretched = """() => [...document.querySelectorAll('.sheet .row')].filter((row) => {
+      const text = row.querySelector('.txt');
+      const inner = [...text.children].reduce((sum, node) => { const s = getComputedStyle(node); return sum + node.offsetHeight + parseFloat(s.marginTop) + parseFloat(s.marginBottom); }, 0);
+      const s = getComputedStyle(text);
+      return Math.abs(row.offsetHeight - inner - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) > 4;
+    }).map((row) => row.textContent)"""
+    overlaps = """() => { const out = []; for (const side of ['.mark', '.note']) {
+      const boxes = [...document.querySelectorAll(`.sheet .row ${side}`)].filter((node) => node.childNodes.length && !node.classList.contains('under')).map((node) => [node.getBoundingClientRect(), node.textContent]);
+      boxes.forEach(([a, text], n) => { const next = boxes[n + 1]; if (next && a.bottom > next[0].top + 1.5) out.push(`${text} over ${next[1]}`); });
+    }
+    const paper = document.querySelector('.sheet .txt').getBoundingClientRect();
+    for (const node of document.querySelectorAll('.sheet .mark')) if (node.getBoundingClientRect().right > paper.left + 1) out.push(`${node.textContent} on the paper`);
+    for (const node of document.querySelectorAll('.sheet .note')) if (node.getBoundingClientRect().left < paper.right - 1) out.push(`${node.textContent} on the paper`);
+    return out; }"""
+    for step in ("open", "decided", "all rubbed out"):
+        if step == "decided":
+            row(page, FIRST).get_by_role("button", name="Ink it").click()
+            expect(page.locator("#case")).to_contain_text("6 in pencil, 1 in ink")
+        if step == "all rubbed out":
+            page.get_by_role("button", name="Rub out all pencil").click()
+            expect(page.locator("#case")).to_contain_text("0 in pencil")
+        assert page.evaluate(stretched) == [], step
+        assert page.evaluate(overlaps) == [], step
+        assert page.locator(".note.open").count() == (0 if step == "all rubbed out" else 1), step
+
+
+def test_every_note_can_be_unfolded_by_mouse_and_keyboard(visit, site):
+    page = visit(site)
+    open_book(page)
+    testing = row(page, "Helped with A/B testing")
+    testing.locator(".pcl").click()
+    expect(testing.locator(".more")).to_be_visible()
+    expect(page.locator(".note.open")).to_have_count(1)
+    testing.get_by_role("button", name="Less").click()
+    expect(page.locator(".note.open")).to_have_count(0)
+    why = testing.get_by_role("button", name="Why")
+    expect(why).to_have_attribute("aria-expanded", "false")
+    why.focus()
+    page.keyboard.press("Enter")
+    expect(testing.get_by_role("button", name="Less")).to_have_attribute("aria-expanded", "true")
+    for _ in range(12):  # focus never rests on a note hidden under the unfolded one
+        page.keyboard.press("Tab")
+        assert page.evaluate("!document.activeElement.closest('.under')")
 
 
 def test_keyboard_only_decisions(visit, site):
@@ -429,10 +556,10 @@ def test_a_busy_service_still_shows_what_code_did_and_takes_your_own_key(visit):
             expect(page.locator("section.unused, .words")).to_contain_text("Snowflake")
             no_sideways_scroll(page)
             shot(page, "14-shared-limit")
-            band.get_by_label("Your Groq API key").fill("nonsense")
+            band.get_by_label("Your API key").fill("nonsense")
             band.get_by_role("button", name="Use this key").click()
-            expect(band).to_contain_text("does not look like a Groq key")
-            band.get_by_label("Your Groq API key").fill(groq_key("m"))
+            expect(band).to_contain_text("We don\u2019t recognise this key")
+            band.get_by_label("Your API key").fill(groq_key("m"))
             band.get_by_role("button", name="Use this key").click()
             expect(page.locator("#case")).to_contain_text("7 in pencil", timeout=15000)
             expect(band).to_be_hidden()
@@ -445,7 +572,7 @@ def test_a_failed_step_can_be_tried_again(visit):
         band = page.locator(".band")
         expect(band).to_contain_text("Score the match", timeout=30000)
         expect(page.locator("#v-book")).to_contain_text("Couldn\u2019t score this")
-        os.environ["MOCK_FAIL"] = ""
+        url.mock["fail"] = ""
         band.get_by_role("button", name="Try again: Score the match").click()
         expect(band).to_be_hidden(timeout=15000)
         expect(page.locator(".wk")).to_contain_text("68 / 100")
@@ -485,24 +612,103 @@ def test_keys_page_with_and_without_donations(visit, site, width):
     shot(page, "15-keys")
     page.fill("#own-key input", groq_key("m"))
     page.get_by_role("button", name="Use this key").click()
-    expect(page.locator("#own-key")).to_contain_text("ending in Zz9m")
+    expect(page.locator("#own-key")).to_contain_text("Using your Groq key ending in Zz9m")
     page.get_by_role("button", name="Forget my key").click()
     expect(page.locator("#own-key input")).to_be_visible()
 
     with running(donations_enabled=True) as url:
         page = visit(url + "/keys", width)
+        for warning in ("rules may forbid sharing a key", "limit or close the account", "I accept the risk"):
+            expect(page.locator("#donate-form")).to_contain_text(warning)
         page.fill("#key", groq_key("d"))
         page.click("#donate-submit")
         expect(page.locator("#donate-error")).to_contain_text("Tick the box")
         page.check("#consent")
         page.click("#donate-submit")
         expect(page.locator("#token")).to_contain_text("remove_")
+        expect(page.locator("#lent")).to_contain_text("The Groq key ending in Zz9d is on loan.")
         no_sideways_scroll(page)
         shot(page, "16-keys-lent")
         token = page.locator("#token").text_content()
         page.fill("#removal-token", token)
         page.get_by_role("button", name="Return this key").click()
         expect(page.locator("#remove-result")).to_contain_text("is deleted")
+
+
+@pytest.mark.parametrize("width", [375, 1440])
+def test_a_key_that_bills_shows_its_costs_before_it_is_taken(visit, width):
+    with running(donations_enabled=True) as url:
+        page = visit(url + "/keys", width)
+        form = page.locator("#donate-form")
+        page.check("#consent")
+        page.fill("#key", KEYS["openai"])
+        about = page.locator("#key-about")
+        expect(about).to_contain_text("This is a key from OpenAI. Every request is billed to you.")
+        expect(form).to_contain_text("OpenAI: Its rules forbid transferring API keys")
+        expect(page.locator("#daily-limit")).to_have_value("50")
+        expect(page.locator("#consent")).not_to_be_checked()
+        page.click("#donate-submit")
+        expect(page.locator("#donate-error")).to_contain_text("Tick the box")
+        page.check("#consent")
+        no_sideways_scroll(page)
+        shot(page, "18-lend-a-key-that-bills")
+        page.fill("#daily-limit", "9000")
+        page.click("#donate-submit")
+        expect(page.locator("#donate-error")).to_contain_text("whole number from 1 to 5000")
+        page.fill("#daily-limit", "20")
+        page.click("#donate-submit")
+        expect(page.locator("#lent")).to_contain_text("The OpenAI key ending in Zz9p is on loan.")
+        expect(page.locator("#pool")).to_contain_text("2 keys on loan from 2 companies")
+        page.fill("#removal-token", page.locator("#token").text_content())
+        page.get_by_role("button", name="Return this key").click()
+        expect(page.locator("#remove-result")).to_contain_text("Revoke it at OpenAI too")
+
+
+def test_a_key_that_fits_two_companies_is_a_question(visit, monkeypatch):
+    twin = type("Twin", (providers.Cerebras,), {"id": "twin", "name": "Twin AI"})()
+    monkeypatch.setitem(providers.BY_ID, "twin", twin)
+    with running(donations_enabled=True) as url:
+        page = visit(url + "/keys")
+        page.fill("#key", KEYS["cerebras"])
+        choice = page.locator("#key-choice")
+        expect(choice).to_contain_text("Which company gave you this key?")
+        choice.get_by_label("Cerebras").check()
+        expect(page.locator("#key-about")).to_contain_text("This is a key from Cerebras")
+        page.check("#consent")
+        page.click("#donate-submit")
+        expect(page.locator("#lent")).to_contain_text("The Cerebras key ending in Zz9c is on loan.")
+
+        own = page.locator("#own-key-form")
+        own.get_by_label("Your API key").fill(KEYS["cerebras"])
+        own.get_by_role("button", name="Use this key").click()
+        own.get_by_label("Cerebras").check()
+        own.get_by_role("button", name="Use this key").click()
+        expect(own).to_contain_text("Using your Cerebras key ending in Zz9c")
+
+
+def test_your_own_key_from_another_company_does_the_work(visit):
+    with running(busy="scoreoutput,gapoutput,suggestionoutput", retry="90") as url:
+        page = visit(url)
+        fill_sample(page)
+        page.click("#submit")
+        band = page.locator(".band")
+        expect(band).to_contain_text("The shared limit is reached", timeout=20000)
+        band.get_by_label("Your API key").fill(KEYS["anthropic"])
+        band.get_by_role("button", name="Use this key").click()
+        expect(page.locator("#case")).to_contain_text("7 in pencil", timeout=15000)
+
+
+def test_the_start_page_names_every_company_that_may_read_a_resume(visit):
+    with running(donations_enabled=True) as url:
+        page = visit(url)
+        keeps = page.locator(".keeps")
+        expect(keeps).to_contain_text("Groq, OpenRouter, Cerebras, OpenAI and Anthropic")
+        expect(keeps).to_contain_text("under a key someone has lent")
+        page.goto(url + "/keys")
+        companies = page.locator("#companies")
+        for name in ("Groq", "OpenRouter", "Cerebras", "OpenAI", "Anthropic"):
+            expect(companies.get_by_role("heading", name=name, exact=True)).to_be_visible()
+        expect(companies).not_to_contain_text("Gemini")
 
 
 def test_reduced_motion_runs_no_animation(visit, site):

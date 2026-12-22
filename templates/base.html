@@ -20,7 +20,7 @@
       <a href="/keys"{% if page == "keys" %} aria-current="page"{% endif %}>{{ "Lend a key" if donations else "Use your own key" }}</a>
     </nav>
   </header>
-  <main id="main" tabindex="-1">{% block content %}{% endblock %}</main>
+  <main id="main" tabindex="-1" data-key-names="{{ key_names }}">{% block content %}{% endblock %}</main>
   <footer class="foot on-red">
     <p>Ideated by <a href="https://www.linkedin.com/in/fredrickxavier" rel="noopener">Fredrick Xavier</a>. Built by <a href="https://github.com/EdenCorporations" rel="noopener">EdenCORP</a>.</p>
     <p><a href="https://github.com/EdenCorporations/resume-optimizer" rel="noopener">Source code</a>, MIT License</p>

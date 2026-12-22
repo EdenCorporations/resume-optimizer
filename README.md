@@ -29,7 +29,8 @@ Source: [github.com/EdenCorporations/resume-optimizer](https://github.com/EdenCo
 - **Cover letter and interview notes.** A letter starts in pencil too, and only downloads once you ink it.
 - **Named versions and past checks**, in your browser only, with delete buttons. Reopen one, or start another job from it.
 - **Works when the model is busy.** The file check, parser reading, word list and comparison need no model. For the rest you
-  can wait or use your own Groq key for the session.
+  can wait, or use a key of your own for the session. A step that failed, was limited or was refused says which it was.
+- **Runs on lent keys from several companies**, if you switch that on. It finds, tests and replaces models by itself.
 
 ### Honesty checks
 
@@ -40,10 +41,12 @@ Prompts ask the model not to invent anything, and `src/guard.py` checks every an
 - drops a limit you wrote ("helped with", "class project", "about 40")
 - changes what a figure means ("by 9%" to "over 9%")
 - says something the line does not ("loyalty emails" to "loyalty promotions by email")
+- loses a skill, tool, number, name or qualification. Reordering a list is fine
 
 A bullet may only use facts from that bullet, so a skill cannot move from one job to another. The page lists every refused
-suggestion with its reason. These rules drop some harmless rewording, on purpose, and they still cannot catch everything:
-they compare words, not truth. Read each line before you ink it.
+suggestion with its reason. The rules are tuned against the labelled pairs in `tests/rewrites.py`; add to it when you find one
+they get wrong. They still drop some harmless rewording and cannot catch everything: they compare words, not truth. Read each
+line before you ink it.
 
 ### Link to it with a job title
 
@@ -68,10 +71,10 @@ python app.py             # http://localhost:5001
 To work on the interface without a key, start `python -m tests.mock_groq` and run the app with
 `GROQ_BASE_URL=http://127.0.0.1:5099` and `GROQ_API_KEY=gsk_local`.
 
-Tests use no outside network:
+Tests use no outside network, and every provider is a recorded-style fake:
 
 ```bash
-python -m pytest                                        # everything
+python -m pytest                                        # everything, about three and a half minutes
 python -m pytest --ignore=tests/test_browser.py         # without a browser, a few seconds
 SHOTS=.scratch/shots python -m pytest tests/test_browser.py   # also saves screenshots at 375, 768 and 1440 px
 ```
@@ -83,48 +86,93 @@ The browser tests need Chromium once: `playwright install chromium`. They are sk
 | Variable | Needed for | Notes |
 |---|---|---|
 | `GROQ_API_KEY` | Analysis | The owner's key, used for every visitor. Without it, visitors need their own. |
-| `DONATIONS_ENABLED` | Donated keys | Off unless `1`, `true`, `yes` or `on`. Read [Donated keys](#donated-keys) first. |
-| `KEY_ENCRYPTION_SECRET` | Donated keys | At least 32 characters. Changing it makes stored keys unreadable. |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Donated keys, shared limits | `KV_REST_API_URL` and `KV_REST_API_TOKEN` also work. |
-| `AI_GATEWAY_API_KEY` | Optional | Vercel AI Gateway, used when every Groq key fails. |
-| `OPENROUTER_API_KEY` | Optional | Tried first for reading scans. |
+| `DONATIONS_ENABLED` | Lent keys | Off unless `1`, `true`, `yes` or `on`. Read [Lent keys](#lent-keys) first. |
+| `KEY_PROVIDERS` | Optional | Companies to take keys from, such as `groq,openai`. Replaces the default list below. |
+| `CRON_SECRET` | Daily refresh | At least 16 random characters. Vercel sends it to the cron route. Without it the route refuses everyone. |
+| `KEY_ENCRYPTION_SECRET` | Lent keys | At least 32 characters. Changing it makes stored keys unreadable. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Lent keys, shared limits | `KV_REST_API_URL` and `KV_REST_API_TOKEN` also work. |
+| `AI_GATEWAY_API_KEY` | Optional | Your own Vercel AI Gateway key, used when every other key fails. |
+| `OPENROUTER_API_KEY` | Optional | Your own key, tried first for reading scans. Only companies that keep nothing are allowed. |
 | `BRAVE_API_KEY`, `FIRECRAWL_API_KEY` | Optional | Company research. DuckDuckGo is the fallback. |
 | `GROQ_MODELS`, `GROQ_VISION_MODELS`, `AI_GATEWAY_MODELS`, `OPENROUTER_MODELS` | Optional | Comma-separated overrides of `src/models.py`. |
 | `MAX_UPLOAD_BYTES`, `MAX_PAGES` | Optional | Default 4 MB and 8 pages. |
 
 Without Redis, rate limits are counted per server instance.
 
-## Donated keys
+## Lent keys
 
-**Off by default.** Groq's Acceptable Use Policy forbids going beyond rate limits by "orchestrating usage between multiple
-organizations", which is what a pool of donated keys does. Get Groq's agreement before setting `DONATIONS_ENABLED`.
+**Off by default.** People can lend a key from any company in the first table. The app works out whose key it is, finds models
+for it and looks after itself.
 
-While it is off:
+Every one of these companies restricts sharing keys in its terms. The page says so above the consent box, and the donor accepts
+the risk that their account is limited or closed. **Read the terms yourself, and get agreement where you need it, before you set
+`DONATIONS_ENABLED`.**
 
-- the donation form is not shown, and `POST /api/keys/donate` answers 403
-- only the owner's key is used, even if donated keys are still stored
-- `/keys` explains how to use your own key for the session
+### Companies
+
+Read in the official documentation on 2026-12-22. "Prompts" is about the kind of account people are likely to lend.
+
+| Company | Default | Costs the donor | Prompts | What its terms say about keys |
+|---|---|---|---|---|
+| Groq | On | Nothing on the free plan | [Not used for training](https://console.groq.com/docs/your-data) | [No leasing of access, no getting past limits with several organizations](https://console.groq.com/docs/legal/services-agreement) |
+| OpenRouter | On | Free models first, then credit | [We ask for companies that keep nothing, on every request](https://openrouter.ai/docs/guides/routing/provider-selection) | [No transferring access, no reselling](https://openrouter.ai/terms) |
+| Cerebras | On | Trial credit, then bought credit | [Not kept, not used for training](https://www.cerebras.ai/privacy-policy) | [No transferring keys without written consent](https://www.cerebras.ai/terms-of-service) |
+| OpenAI | On | Every request | [Not used for training unless the donor turned on sharing](https://developers.openai.com/api/docs/guides/your-data), which we cannot see | [No transferring keys to a third party](https://openai.com/policies/services-agreement/) |
+| Anthropic | On | Every request | [Not used for training](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention) | [No reselling, no unauthorised access](https://www.anthropic.com/legal/commercial-terms) |
+| Google Gemini | **Off** | Nothing on the free plan | [Free plan: used to improve products, and people may read them](https://aistudio.google.com/docs/terms) | [Keep keys confidential](https://developers.google.com/terms) |
+| Together AI | **Off** | Prepaid credit | [Unclear for older accounts](https://docs.together.ai/docs/administration/privacy) | [No transferring or leasing](https://www.together.ai/terms-of-service) |
+
+Mistral is left out: its documentation does not say what its keys look like, so we could not recognise one.
+
+`KEY_PROVIDERS` replaces the default list. Adding Gemini or Together sends people's resumes to accounts where the companies may
+use or read them.
+
+### How it works
+
+- **Whose key is it?** `src/providers.py` decides from the format alone. If two companies fit, the donor chooses. A key is never
+  tried with several companies, and nobody can give an address of their own.
+- **Which models?** Each company's live list is read when a key arrives and once a day. The company's own description decides
+  what a model is for, then cautious name rules. A model we cannot place is not used.
+- **Are they any good?** A new model gets one short test with an invented resume: valid JSON in our schema, instructions followed,
+  under 20 seconds. Results are kept for 30 days, failures for 7. Two tested models per company are enough, so tests stay rare.
+- **Which is best?** 0 to 100: preferred family up to 60, JSON schema 15, speed up to 15, room for long resumes 5, not a preview 5.
+- **What if one disappears?** It is dropped at once and found again if it returns. If a list cannot be read, the last good one stays.
+  If nothing is left, the next request looks for a replacement itself.
+- **Money.** Keys that cost nothing go first. Where a company bills, only models up to $0.50 in and $2.00 out per million tokens
+  run, which is about one US cent for a long request. Models of unknown price are never used. The donor sees the cost before the
+  consent box counts, and sets a daily limit (50 if they leave it empty) that Redis counts atomically before each request.
+- **Turns.** Keys take turns across companies and instances. A limited key rests for the time its company asks, per model. An
+  account without credit rests for 12 hours. A rejected key is paused. When a company is down, the others go first.
+- **Limits.** One stage makes at most 6 attempts and starts no new ones after 45 seconds.
+- **Storage.** Keys are encrypted with AES-256-GCM, never returned or logged. The donor gets a removal token once, and only its hash
+  is stored. `GET /api/pool/health` returns totals and company names only.
+
+Keys and removal tokens from before there were other companies keep working. They are treated as Groq's.
+
+### The daily refresh
+
+`vercel.json` calls `/api/cron/refresh` once a day, and Vercel adds `Authorization: Bearer <CRON_SECRET>`. If that does not
+happen, the next visit to the start page after 26 hours does the same work. A lock in Redis lets only one instance do it.
+
+### While lending is off
+
+- the form is not shown, and `POST /api/keys/donate` answers 403
+- only the owner's key is used, even if lent keys are still stored
+- `/keys` explains how to use your own key for the session, from the same companies
 - a removal token still deletes its key. Keep Redis and `KEY_ENCRYPTION_SECRET` configured for that
 
-While it is on, Redis and the secret are required in production, and:
-
-- A key is checked for format, tested against Groq, then encrypted with AES-256-GCM. An HMAC fingerprint catches
-  duplicates. The key is never returned or logged; at most its last four characters are shown.
-- The donor gets a removal token once. Only its hash is stored.
-- A shared Redis counter rotates keys across instances. A rate-limited key rests for the time Groq asks, per
-  model. A key Groq rejects is paused and skipped.
-
-In both cases one stage makes at most 6 Groq attempts and starts no new ones after 45 seconds, and
-`GET /api/pool/health` returns totals only.
+The owner's `GROQ_API_KEY` works by itself, with the models in `src/models.py`, whatever else is empty.
 
 ## How it is built
 
 | Path | Purpose |
 |---|---|
 | `app.py` | Routes, input checks, error handling |
-| `config.py`, `src/models.py` | Settings, and every model id |
+| `config.py`, `src/models.py` | Settings, and the model ids chosen by hand |
 | `src/stages.py`, `src/llm.py` | Prompts and schemas, model calls with failover |
-| `src/keypool.py`, `src/donations.py`, `src/vault.py`, `src/storage.py` | Key pool |
+| `src/providers.py` | One adapter per company: address, key format, models, requests, errors, data use |
+| `src/catalog.py`, `src/maintain.py` | Which models work, and keeping that up to date |
+| `src/keypool.py`, `src/donations.py`, `src/vault.py`, `src/storage.py` | Keys: turns, limits, lending, encryption, Redis |
 | `src/ats.py`, `src/keywords.py`, `src/compare.py` | Fixed-rule marks, career stage, job comparison |
 | `src/guard.py`, `src/wording.py`, `src/placeholders.py` | Honesty checks, where words came from, blanks |
 | `src/reading.py` | What a parser reads |
@@ -138,7 +186,7 @@ server stores no resumes.
 ## Deploy on Vercel
 
 Vercel detects the Flask app in `app.py` and serves `public/` from its CDN. `vercel.json` sets a 60 second limit.
-Set the variables above, add an Upstash Redis database, and deploy.
+Set the variables above, add an Upstash Redis database, and deploy. The cron job in it runs once a day, which every plan allows.
 
 ## Licence
 

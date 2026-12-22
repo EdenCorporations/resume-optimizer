@@ -167,6 +167,9 @@ class MemoryStore:
     def _cmd_hkeys(self, key):
         return list((self._live(key) or {}).keys())
 
+    def _cmd_hgetall(self, key):
+        return [part for pair in (self._live(key) or {}).items() for part in pair]  # flat, as Upstash sends it
+
     def _cmd_hlen(self, key):
         return len(self._live(key) or {})
 

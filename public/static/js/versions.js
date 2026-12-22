@@ -1,15 +1,14 @@
 // Named versions, kept in this browser. Also draws the same list on the cover.
 
 import { announce, button, el, jobName, plural, showError, when } from "./dom.js";
-import { tally } from "./model.js";
+import { summary, tally } from "./model.js";
 import { versions } from "./store.js";
 
 // `on` holds what each row can do: open, another (use for another job) and gone (after a delete).
 export function versionList(rows, on, redraw) {
   return el("ul", { class: "ruled" }, rows.map((row) => {
-    const count = tally(row);
     const name = el("div", { class: "name" }, el("b", { text: row.name }),
-      el("span", { text: `${jobName(row.inputs)}. ${row.file.name}, ${count.ink} in ink, ${count.pencil} in pencil. Saved ${when(row.savedAt)}.` }));
+      el("span", { text: `${jobName(row.inputs)}. ${row.file.name}. ${summary(row)} Saved ${when(row.savedAt)}.` }));
     const item = el("li", {}, name,
       button("Open", () => on.open(row), "btn", { "aria-label": `Open ${row.name}` }),
       button("Use for another job", (event) => on.another(row, event.currentTarget), "btn", { "aria-label": `Use ${row.name} for another job` }),

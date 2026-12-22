@@ -2,11 +2,12 @@
 // about, and the working behind the marks at the back. On phones, one line at a time.
 
 import { announce, busy, button, el, icon, plural } from "./dom.js";
-import { bare, blankLines, blanksIn, isInk, isPencil, lines, lineText, nextId, ownWords, tally, undo } from "./model.js";
+import { bare, blankLines, blanksIn, isInk, isPencil, lines, lineText, nextId, outcome, ownWords, tally, undo } from "./model.js";
 import { because, inked, pencilled, sources, strengthenForm, struck, trueForm, withBlanks, writeForm } from "./parts.js";
 import { byPointer, inkIn, pencilIn, rubOut, scrollTo } from "./motion.js";
 import { oneLine } from "./one.js";
 import { ownKey } from "./key.js";
+import { sessionKey } from "./api.js";
 
 export const STAGES = [
   { id: "ats", label: "Mark the file", model: false },
@@ -25,6 +26,7 @@ export function resumePage(check, ctx) {
   let rows = lines(check);
   let open = null;          // { index, mode } for the one line being written or strengthened
   let single = null;        // the one-line-at-a-time view, when showing
+  let active = null;        // the one pencilled line whose note is unfolded in the margin
   const cells = new Map();  // line index -> its .row node
 
   const band = el("div", { class: "band", hidden: true });
@@ -49,6 +51,53 @@ export function resumePage(check, ctx) {
   function decide(edit, state) {
     edit.state = state;
     changed();
+    const left = rows.filter((row) => row.edit && isPencil(row.edit)).map((row) => row.index);
+    unfold(left.find((index) => index > active) ?? left[0] ?? null);
+  }
+
+  // One note is unfolded at a time. The rest are a single line beside theirs.
+  function unfold(index) {
+    active = index;
+    cells.forEach((cell, at) => {
+      const open = at === active;
+      cell.querySelector(".note").classList.toggle("open", open);
+      const why = cell.querySelector("[data-do=why]");
+      if (why) { why.setAttribute("aria-expanded", String(open)); why.textContent = open ? "Less" : "Why"; }
+    });
+    settle();
+  }
+
+  // Beside a wide page, marks and notes are placed by their line without stretching it, so the
+  // resume keeps its own spacing. Marks move down past each other. Only the unfolded note is
+  // taller than a line, and the one-line notes it covers step aside until it folds.
+  function settle() {
+    if (!sheet.isConnected || !sheet.offsetHeight) return;
+    const placed = [...sheet.querySelectorAll(":scope > .row")];
+    if (!wide.matches) {
+      sheet.style.paddingBottom = "";
+      for (const cell of placed) { cell.querySelector(".mark").style.top = ""; cell.querySelector(".note").classList.remove("under"); }
+      return;
+    }
+    const spots = placed.map((cell) => {
+      const [mark, note] = [cell.querySelector(".mark"), cell.querySelector(".note")];
+      return { mark, note, top: cell.offsetTop, markHeight: mark.offsetHeight, noteHeight: note.offsetHeight };
+    });
+    const up = spots.find((spot) => spot.note.classList.contains("open"));
+    let end = 0;
+    let lowest = 0;
+    for (const spot of spots) {
+      if (spot.mark.childNodes.length) {
+        const top = Math.max(spot.top, end);
+        spot.mark.style.top = `${top - spot.top}px`;
+        end = top + spot.markHeight;
+        lowest = Math.max(lowest, end);
+      }
+      lowest = Math.max(lowest, spot.top + spot.noteHeight);
+      spot.note.classList.toggle("under", Boolean(up && spot !== up && spot.top < up.top + up.noteHeight && spot.top + spot.noteHeight > up.top));
+    }
+    const last = placed[placed.length - 1];
+    const spare = last ? lowest - last.offsetTop - last.offsetHeight : 0;
+    sheet.style.paddingBottom = spare > 0 ? `${Math.ceil(spare) + 28}px` : "";
   }
 
   function changed() {
@@ -80,6 +129,7 @@ export function resumePage(check, ctx) {
     } else if (kind === "undo") {
       undo(check, edit);
       changed();
+      if (edit.state === "pending") active = row.index;
       undoFocus(drawRow(row.index), "[data-do]");
       announce(edit.state === "pending" && check.edits.includes(edit) ? "Back in pencil." : "Your line is back as it was.");
     } else if (kind === "write" || kind === "ask") {
@@ -151,18 +201,20 @@ export function resumePage(check, ctx) {
     const own = (label, kind, name) => button(label, on(kind), name, { "data-do": kind });
     if (open?.index === row.index) return "";
     const blank = blanksIn(lineText(row)).length > 0;
-    const warning = blank ? el("p", { class: "err", text: "There is a blank here. Fill it in or take it out before you download." }) : "";
+    const warning = blank ? el("span", { class: "err", text: "A blank to fill." }) : "";
     if (edit && isPencil(edit) && settled()) {
-      return el("div", {}, because(edit), sources(edit),
-        el("p", { class: edit.question ? "q" : "from" }, edit.question ? [el("b", { text: "Only you know: " }), edit.question] : "Know more about this?", " ", own(edit.question ? "Answer and strengthen it" : "Strengthen it", "ask", "inline")),
-        el("div", { class: "acts" }, own("Ink it", "ink", "btn pen"), own("Rub it out", "rub", "btn lead"), own("Write my own", "write", "btn")));
+      const more = `why-${row.index}`;
+      return el("div", {}, el("div", { class: "more", id: more }, because(edit), sources(edit),
+        el("p", { class: edit.question ? "q" : "from" }, edit.question ? [el("b", { text: "Only you know: " }), edit.question] : "Know more about this?", " ", own(edit.question ? "Answer and strengthen it" : "Strengthen it", "ask", "inline"))),
+      el("div", { class: "acts" }, own("Ink it", "ink", "btn pen"), own("Rub it out", "rub", "btn lead"), own("Write my own", "write", "btn"),
+        button("Why", () => unfold(active === row.index ? null : row.index), "link", { "data-do": "why", "aria-expanded": "false", "aria-controls": more })));
     }
     if (edit && !isPencil(edit)) {
       const said = edit.state === "rejected" ? "Rubbed out. Yours stays." : edit.kind === "own" ? "Your own words." : "Inked.";
-      return [warning && el("div", {}, warning), el("div", { class: "settled" }, el("span", { text: said }), own("Undo", "undo", "link"), blank || edit.kind === "own" ? own("Change it", "write", "link") : "")];
+      return el("div", { class: "settled" }, warning || el("span", { text: said }), own("Undo", "undo", "link"), blank || edit.kind === "own" ? own("Change it", "write", "link") : "");
     }
-    if (!settled() || !row.editable) return blank && settled() ? el("div", {}, warning) : "";
-    if (blank) return el("div", {}, warning, el("div", { class: "acts" }, own("Fix this line", "write", "btn pen")));
+    if (!settled() || !row.editable) return blank && settled() ? el("div", { class: "settled" }, warning) : "";
+    if (blank) return el("div", { class: "settled" }, warning, own("Fix this line", "write", "link"));
     if (row.kind === "bullet") return el("div", { class: "tools" }, own("Strengthen it", "ask", "link"), own("Write my own", "write", "link"));
     if (row.kind === "body") return el("div", { class: "tools" }, own("Write my own", "write", "link"));
     return "";
@@ -171,8 +223,8 @@ export function resumePage(check, ctx) {
   function addedNode(edit) {
     const cell = el("div", { class: "row sug", "data-added": edit.id }, el("div", { class: "mark" }),
       el("div", { class: "txt" }, el("div", { class: "li" }, inked(edit.replacement))),
-      el("div", { class: "note" }, blanksIn(edit.replacement).length ? el("div", {}, el("p", { class: "err", text: "There is a blank here. Take the line out and write it again." })) : "",
-        el("div", { class: "settled" }, el("span", { text: "A line you wrote in." }), button("Take it out", () => {
+      el("div", { class: "note" },
+        el("div", { class: "settled" }, blanksIn(edit.replacement).length ? el("span", { class: "err", text: "It has a blank." }) : el("span", { text: "A line you wrote in." }), button("Take it out", () => {
           check.edits = check.edits.filter((item) => item !== edit);
           if (check.words[edit.term]?.id === edit.id) delete check.words[edit.term];
           changed();
@@ -194,6 +246,17 @@ export function resumePage(check, ctx) {
       const kind = { a: "ink", r: "rub", e: "write" }[event.key.toLowerCase()];
       if (kind) { event.preventDefault(); act(kind, now, { detail: 0 }); }
     });
+    // A tap on a pencilled line unfolds its note. "Why" does the same from the keyboard.
+    cell.querySelector(".txt").addEventListener("click", () => {
+      const now = rows[row.index];
+      if (now.edit && isPencil(now.edit) && settled() && active !== row.index && open?.index !== row.index && !String(getSelection())) unfold(row.index);
+    });
+    // Focus must never land on a note that is out of sight under the unfolded one.
+    cell.querySelector(".note").addEventListener("focusin", (event) => {
+      if (!event.currentTarget.classList.contains("under")) return;
+      const now = rows[row.index];
+      unfold(now.edit && isPencil(now.edit) ? row.index : null);
+    });
     return cell;
   }
 
@@ -205,6 +268,7 @@ export function resumePage(check, ctx) {
     if (job.parentNode && old.contains(job)) fresh.querySelector(".note").append(job);
     old.replaceWith(fresh);
     cells.set(index, fresh);
+    unfold(active);
     return fresh;
   }
 
@@ -222,6 +286,8 @@ export function resumePage(check, ctx) {
     nodes[nodes.length - 1]?.classList.add("last");
     sheet.replaceChildren(...nodes);
     placeJob();
+    const pencil = settled() ? rows.filter((row) => row.edit && isPencil(row.edit)).map((row) => row.index) : [];
+    unfold(pencil.includes(active) ? active : pencil[0] ?? null);
   }
 
   // -- marks ---------------------------------------------------------------
@@ -244,7 +310,7 @@ export function resumePage(check, ctx) {
     return out;
   }
 
-  const drawMarks = () => cells.forEach((cell, index) => cell.querySelector(".mark").replaceChildren(...marksFor(index)));
+  const drawMarks = () => { cells.forEach((cell, index) => cell.querySelector(".mark").replaceChildren(...marksFor(index))); settle(); };
 
   // -- while waiting -------------------------------------------------------
 
@@ -316,18 +382,20 @@ export function resumePage(check, ctx) {
     band.hidden = !waiting.length && !failed.length && !running.length;
     if (band.hidden) { band.replaceChildren(); return; }
     if (band.contains(document.activeElement) && document.activeElement.matches("input")) return; // someone is typing a key
-    const short = [...waiting, ...failed].some((item) => item.model);
-    const limit = waiting.length || failed.some((item) => ["busy", "unavailable"].includes(check.stages[item.id].code));
+    const stopped = [...waiting, ...failed].filter((item) => item.model);
+    const codes = stopped.map((item) => check.stages[item.id].why && check.stages[item.id].until ? check.stages[item.id].why : check.stages[item.id].code);
+    const keyHelps = codes.some((code) => ["busy", "unavailable", "no_key"].includes(code));
+    const counted = ["ats", "reading"].every((id) => check.stages[id]?.state === "done");
     const list = el("ul", { class: "ruled" }, [...failed, ...waiting, ...running].map((item) => {
       const state = check.stages[item.id];
-      return el("li", {}, el("span", {}, el("b", { text: item.label }), state.state === "failed" ? state.error : state.until ? "Waiting for the limit to clear. It tries again by itself." : "Still working."),
+      return el("li", {}, el("span", {}, el("b", { text: item.label }), state.state === "failed" ? state.error : state.until ? `${state.why === "rate_limited" ? "Too many requests from this connection." : "Waiting for the limit to clear."} It tries again by itself.` : "Still working."),
         state.state === "failed" ? button("Try again", () => ctx.retry(item.id), "btn", { "aria-label": `Try again: ${item.label}` }) : "");
     }));
-    const title = limit && short ? "The shared limit is reached" : failed.length ? "Some of this did not finish" : waiting.length ? "Waiting" : "Still working";
-    band.replaceChildren(el("div", { role: "group", "aria-label": title }, el("div", { class: limit && short ? "halves" : "" },
+    const title = codes.includes("busy") ? (sessionKey.get() ? "The limit on your key is reached" : "The shared limit is reached") : codes.includes("rate_limited") ? "Too many requests from this connection" : failed.length ? "Some of this did not finish" : waiting.length ? "Waiting" : "Still working";
+    band.replaceChildren(el("div", { role: "group", "aria-label": title }, el("div", { class: keyHelps ? "halves" : "" },
       el("div", {}, el("h2", { text: title }),
-        short ? el("p", { text: "The marks, the parser\u2019s reading and the word list below are done. They are counted by code and need no model." }) : "", list),
-      limit && short ? el("div", {}, el("h3", { text: "Carry on with your own key" }), ownKey({ changed: ctx.keyChanged })) : "")));
+        stopped.length && counted ? el("p", { text: "The marks, the parser\u2019s reading and the word list below are done. They are counted by code and need no model." }) : "", list),
+      keyHelps ? el("div", {}, el("h3", { text: "Carry on with your own key" }), ownKey({ changed: ctx.keyChanged })) : "")));
   }
 
   // -- back matter ---------------------------------------------------------
@@ -355,7 +423,7 @@ export function resumePage(check, ctx) {
 
   function drawBin() {
     const gone = check.rejected || [];
-    bin.hidden = !check.results.suggestions;
+    bin.hidden = !check.results.suggestions || outcome(check).kind === "none";
     bin.replaceChildren(el("h2", { text: "Rubbed out before you saw it" }),
       el("p", { text: gone.length ? `Code checks every suggestion against your resume. ${gone.length === 1 ? "This one" : `These ${gone.length}`} failed.` : "Code checks every suggestion against your resume. None failed this time." }),
       gone.length ? el("ul", { class: "ruled" }, gone.map((row) => el("li", {}, el("b", { text: row.title }), el("q", { class: "quote", text: row.replacement }), " ", row.detail))) : "");
@@ -410,26 +478,27 @@ export function resumePage(check, ctx) {
   function drawBar() {
     const count = tally(check);
     const blanks = blankLines(check).length;
+    const now = outcome(check);
     const text = el("p", { role: "status" });
-    if (!settled()) text.append("Reading and marking. You can read along.");
-    else {
-      text.append(el("b", { text: String(count.pencil) }), " in pencil, ", el("b", { text: String(count.ink) }), " in ink. ",
-        blanks ? el("b", { class: "err", text: `${plural(blanks, "line")} with a blank to fill.` }) : count.pencil ? "Pencil stays out of your file." : "Nothing left to decide.");
-    }
+    if (["open", "decided"].includes(now.kind)) text.append(el("b", { text: String(count.pencil) }), " in pencil, ", el("b", { text: String(count.ink) }), " in ink. ");
+    else if (count.ink) text.append(el("b", { text: String(count.ink) }), " in ink. ");
+    if (blanks && settled()) text.append(el("b", { class: "err", text: `${plural(blanks, "line")} with a blank to fill.` }), now.again ? ` ${now.text}` : "");
+    else text.append(now.text);
     bar.splice(0, bar.length, text,
+      now.again ? button(now.again, () => { ctx.retry("suggestions"); ctx.focusBar(); }, "btn", { "aria-label": `${now.again} for suggestions` }) : "",
       settled() && count.pencil && !single ? button("Rub out all pencil", async (event) => {
         const moved = byPointer(event);
         const left = rows.filter((row) => row.edit && isPencil(row.edit));
         await Promise.all(left.map((row) => rubOut(cells.get(row.index), moved)));
         for (const row of left) row.edit.state = "rejected";
-        open = null;
+        open = active = null;
         changed();
         left.forEach((row) => drawRow(row.index));
         announce("All pencil rubbed out. Undo any line beside it.");
         ctx.focusBar();
       }, "btn lead") : "",
       settled() && phone.matches && !single && count.pencil ? button("One line at a time", () => showOne(true)) : "",
-      settled() && !single ? button("Download the ink", (event) => ctx.download(check.parsed.editable ? "file" : "docx", event.currentTarget), "btn pen") : "");
+      settled() && !single && (count.ink || !now.again) ? button("Download the ink", (event) => ctx.download(check.parsed.editable ? "file" : "docx", event.currentTarget), "btn pen") : "");
     ctx.drawCase(bar);
   }
 
@@ -461,6 +530,7 @@ export function resumePage(check, ctx) {
   // -- public --------------------------------------------------------------
 
   function onStage(id) {
+    if (id === "suggestions" && !settled() && !job.isConnected) { placeJob(); drawAsk(); } // asked again
     if (id === "suggestions" && settled()) {
       const typing = jobAsk.contains(document.activeElement) && document.activeElement.matches("textarea, select");
       const draft = typing ? jobAsk.querySelector("textarea").value : "";
@@ -481,7 +551,9 @@ export function resumePage(check, ctx) {
     tick();
   }
 
-  const relayout = () => { if (!phone.matches) hideOne(); if (job.isConnected) placeJob(); drawBar(); };
+  const relayout = () => { if (!phone.matches) hideOne(); if (job.isConnected) placeJob(); settle(); drawBar(); };
+  const resized = new ResizeObserver(settle); // also runs once, when the page is first shown
+  resized.observe(sheet);
   wide.addEventListener("change", relayout);
   phone.addEventListener("change", relayout);
 
@@ -490,7 +562,7 @@ export function resumePage(check, ctx) {
 
   return {
     node, onStage, tick, bar: drawBar,
-    stop() { wide.removeEventListener("change", relayout); phone.removeEventListener("change", relayout); },
+    stop() { resized.disconnect(); wide.removeEventListener("change", relayout); phone.removeEventListener("change", relayout); },
     goTo(index) { hideOne(); const cell = cells.get(index); scrollTo(cell); cell?.querySelector(".note button, .txt textarea")?.focus({ preventScroll: true }); },
   };
 }

@@ -34,6 +34,26 @@ def test_the_switch_is_off_unless_asked_for(monkeypatch):
         assert Settings.load().donations_enabled is True, value
 
 
+def test_the_owner_chooses_the_companies(monkeypatch):
+    assert Settings.load().key_providers == ("groq", "openrouter", "cerebras", "openai", "anthropic")
+    for value, expected in ((" OpenAI, groq ", ("groq", "openai")), ("gemini", ("gemini",)), ("grok", ("groq",)), ("groq,nonsense", ("groq",))):
+        monkeypatch.setenv("KEY_PROVIDERS", value)
+        assert Settings.load().key_providers == expected, value
+    monkeypatch.setenv("CRON_SECRET", " s3cret ")
+    assert Settings.load().cron_secret == "s3cret"
+
+
+def test_the_start_page_names_only_who_can_read_a_resume(settings, store, http):
+    def line(**changes):
+        page = create_app(replace(settings, **changes), store, http).test_client().get("/").get_data(as_text=True)
+        return next(row for row in page.split("\n") if "Your resume goes to" in row)
+
+    alone = line(donations_enabled=False)
+    assert "Your resume goes to Groq, which runs" in alone and "OpenAI" not in alone and "lent" not in alone
+    chosen = line(key_providers=("groq", "gemini"), gateway_api_key="gw", openrouter_api_key="or")
+    assert "Groq, Google Gemini, OpenRouter and Vercel AI Gateway" in chosen
+
+
 def test_off_refuses_donations_before_touching_groq_or_the_store(off, network):
     response = donate(off)
     assert response.status_code == 403
@@ -65,7 +85,7 @@ def test_off_health_counts_only_the_owner_key(client, off):
 def test_off_still_removes_a_stored_key(client, off, network):
     token = donate(client).get_json()["removal_token"]
     removed = off.post("/api/keys/remove", json={"token": token})
-    assert removed.status_code == 200 and removed.get_json() == {"last4": KEY[-4:]}
+    assert removed.status_code == 200 and removed.get_json() == {"last4": KEY[-4:], "provider": "Groq"}
     assert not network.redis._data["ro:keys"] and not network.redis._data["ro:fingerprints"]
 
 

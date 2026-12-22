@@ -25,12 +25,12 @@ def test_donate_then_remove(client, network):
     response = donate(client)
     assert response.status_code == 201
     result = response.get_json()
-    assert set(result) == {"last4", "removal_token"} and result["last4"] == KEY[-4:]
+    assert result == {"last4": KEY[-4:], "removal_token": result["removal_token"], "provider": "Groq", "cap": 0, "state": "ready"}
     assert network.key_checks == [KEY], "the key must be tested against Groq"
     assert client.get("/api/pool/health").get_json()["keys_active"] == 2
 
     removed = client.post("/api/keys/remove", json={"token": result["removal_token"]})
-    assert removed.status_code == 200 and removed.get_json() == {"last4": KEY[-4:]}
+    assert removed.status_code == 200 and removed.get_json() == {"last4": KEY[-4:], "provider": "Groq"}
     assert client.get("/api/pool/health").get_json()["keys_active"] == 1
     assert not network.redis._data["ro:keys"] and not network.redis._data["ro:fingerprints"]
     again = client.post("/api/keys/remove", json={"token": result["removal_token"]})
@@ -175,15 +175,16 @@ def test_storage_failure_while_donating_is_reported(client, network):
 
 
 def test_donation_and_removal_are_rate_limited(client):
-    codes = [donate(client, "bad").status_code for _ in range(6)]
-    assert codes == [400] * 5 + [429]
+    codes = [donate(client, "bad").status_code for _ in range(9)]
+    assert codes == [400] * 8 + [429]
     removals = [client.post("/api/keys/remove", json={"token": "x"}) for _ in range(11)]
     assert removals[-1].status_code == 429 and int(removals[-1].headers["Retry-After"]) > 0
 
 
 def test_rate_limits_are_per_visitor_and_store_no_address(client, network):
-    for _ in range(6):
-        client.post("/api/keys/donate", json={}, headers={"x-vercel-forwarded-for": "203.0.113.9"})
+    for _ in range(9):
+        last = client.post("/api/keys/donate", json={}, headers={"x-vercel-forwarded-for": "203.0.113.9"})
+    assert last.status_code == 429
     other = client.post("/api/keys/donate", json={}, headers={"x-vercel-forwarded-for": "203.0.113.10"})
     assert other.status_code == 400
     assert "203.0.113" not in json.dumps(network.redis._data)

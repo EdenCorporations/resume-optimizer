@@ -6,6 +6,9 @@
       "excludeFiles": "{tests/**,docs/**,Test results/**,public/**,.venv/**,.scratch/**,*.md}"
     }
   },
+  "crons": [
+    { "path": "/api/cron/refresh", "schedule": "17 4 * * *" }
+  ],
   "headers": [
     {
       "source": "/static/(.*)",

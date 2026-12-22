@@ -19,7 +19,7 @@ function exporter(format, build, error) {
 
 // Shows a failure, and the way round it when the shared limit is the reason.
 function trouble(box, problem, ctx) {
-  const limited = ["busy", "unavailable"].includes(problem.code);
+  const limited = ["busy", "unavailable", "no_key"].includes(problem.code);
   box.replaceChildren(el("p", { class: "err", role: "alert", text: problem.message }),
     limited ? el("div", {}, el("p", { text: "With a key of your own you can carry on now. Press the button again once it is in." }), ownKey({ changed: ctx.keyChanged })) : "");
 }

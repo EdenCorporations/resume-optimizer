@@ -1,4 +1,7 @@
-"""Every model id the app uses, in one place.
+"""The model ids chosen by hand: the owner's Groq models, and two fallbacks the owner pays for.
+
+Models of other providers are found and tested at runtime. See ``src/providers.py`` and
+``src/maintain.py``.
 
 Checked on 2026-12-22 against:
   https://console.groq.com/docs/models and /docs/deprecations
@@ -23,10 +26,8 @@ GROQ_TEXT_DEFAULT = (
 )
 GROQ_VISION_DEFAULT = ("qwen/qwen3.8-27b",)
 GATEWAY_TEXT_DEFAULT = ("openai/gpt-oss-120b", "google/gemini-2.5-flash-lite")
-OPENROUTER_VISION_DEFAULT = (
-    "nvidia/nemotron-3.5-super-vl:free",
-    "google/gemma-4-31b-it:free",
-)
+# NVIDIA's free endpoints are left out: its trial terms forbid personal data, and a resume is that.
+OPENROUTER_VISION_DEFAULT = ("google/gemma-4-31b-it:free",)
 
 # Ids past the shutdown date on Groq's deprecations page. The models page still
 # lists the two Llama 3.x ids, but their shutdown date (2026-08-16) has passed.

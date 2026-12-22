@@ -1,8 +1,8 @@
 // The cover, the pages of the book, and the stages that fill them.
 
 import { $, announce, busy, button, el, jobName, plural, save, showError, when } from "./dom.js";
-import { compareJobs, exportDocument, generate, get, parseFile, readAsParser, sessionKey, stage as callStage } from "./api.js";
-import { bare, blankLines, exportEdits, finalText, isInk, lines, nextId, revive, settings, tally } from "./model.js";
+import { compareJobs, exportDocument, generate, get, parseFile, post, readAsParser, sessionKey, stage as callStage } from "./api.js";
+import { bare, blankLines, exportEdits, finalText, isInk, lines, nextId, outcome, revive, settings, summary, tally } from "./model.js";
 import { STAGES, resumePage } from "./book.js";
 import { parserPage } from "./parser.js";
 import { interviewPage, letterPage } from "./letter.js";
@@ -15,6 +15,7 @@ import { openCover } from "./motion.js";
 const PAGES = { resume: ["Resume", resumePage], parser: ["Parser", parserPage], letter: ["Letter", letterPage], interview: ["Interview", interviewPage], versions: ["Versions", versionsPage] };
 const AUTO_RETRIES = 2;
 const LONGEST_WAIT = 60;
+const LIMITS = ["busy", "rate_limited"]; // both clear by themselves, after a time the server names
 const CURRENT = "current-check";
 
 let picked = null;   // { file, parsed, notes, original } on the cover
@@ -162,7 +163,8 @@ function begin(job) {
   Promise.all(STAGES.map((item) => runStage(next, item))).then(() => {
     const bad = STAGES.filter((item) => next.stages[item.id].state === "failed").length;
     const { pencil } = tally(next);
-    if (check === next) announce(bad ? `Finished, but ${plural(bad, "step")} did not work. You can try again.` : `Done. ${plural(pencil, "suggestion")} in pencil.`);
+    const result = pencil ? `${plural(pencil, "suggestion")} in pencil.` : outcome(next).text;
+    if (check === next) announce(bad ? `Finished, but ${plural(bad, "step")} did not work. You can try again. ${result}` : `Done. ${result}`);
   });
 }
 
@@ -188,8 +190,9 @@ async function runStage(target, item) {
     } catch (error) {
       if (target.stages[item.id] !== mine) return;
       const wait = error.retryAfter;
-      if (error.code === "busy" && attempt < AUTO_RETRIES && wait <= LONGEST_WAIT) {
+      if (LIMITS.includes(error.code) && attempt < AUTO_RETRIES && wait <= LONGEST_WAIT) {
         mine.until = performance.now() + wait * 1000;
+        mine.why = error.code;
         changed();
         // A key of the visitor's own ends the wait early.
         await new Promise((resolve) => { mine.wake = resolve; setTimeout(resolve, wait * 1000); });
@@ -198,7 +201,8 @@ async function runStage(target, item) {
         changed();
         continue;
       }
-      Object.assign(mine, { state: "failed", error: error.message, code: error.code, until: 0 });
+      const later = LIMITS.includes(error.code) && wait > LONGEST_WAIT ? ` Try again in about ${wait > 5400 ? plural(Math.ceil(wait / 3600), "hour") : plural(Math.ceil(wait / 60), "minute")}.` : "";
+      Object.assign(mine, { state: "failed", error: error.message + later, code: error.code, until: 0 });
       break;
     }
   }
@@ -224,7 +228,7 @@ function keyChanged(key) {
   if (!key || !check) return;
   for (const item of STAGES.filter((entry) => entry.model)) {
     const state = check.stages[item.id];
-    if (state?.until) state.wake?.();
+    if (state?.until && state.why === "busy") state.wake?.();
     else if (state?.state === "failed") retry(item.id);
   }
 }
@@ -399,7 +403,7 @@ async function drawShelf() {
   $("resume-last").hidden = !last;
   $("saved").hidden = !kept.length;
   $("past").hidden = !older.length;
-  const describe = (row) => { const { pencil, ink } = tally(row); return `${row.file.name}. ${ink} in ink, ${pencil} in pencil. ${when(row.savedAt)}.`; };
+  const describe = (row) => `${row.file.name}. ${summary(row)} ${when(row.savedAt)}.`;
   const forget = (row) => button("Delete", async () => {
     await checks.remove(row.id);
     if (check?.id === row.id) { check = null; remember(""); }
@@ -436,7 +440,7 @@ async function drawPool() {
     const { status } = await get("/api/pool/health");
     box.hidden = status === "ready";
     if (status !== "ready") {
-      box.replaceChildren(el("p", {}, el("b", { text: "The shared limit is reached. " }), "The marks, the parser\u2019s reading and job comparison still work. For edits, wait a little or use your own key."), ownKey({ changed: drawPool }));
+      box.replaceChildren(el("p", {}, el("b", { text: status === "empty" ? "There is no shared key right now. " : "The shared limit is reached. " }), "The marks, the parser\u2019s reading and job comparison still work. For edits, wait a little or use your own key."), ownKey({ changed: drawPool }));
     }
   } catch { box.hidden = true; }
 }
@@ -446,4 +450,5 @@ async function drawPool() {
 if (location.search) history.replaceState(null, "", location.pathname + location.hash);
 drawJobCount();
 drawPool();
+post("/api/pool/refresh", {}).catch(() => {}); // renews the server's model lists if they are a day old
 route();

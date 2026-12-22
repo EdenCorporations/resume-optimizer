@@ -98,3 +98,11 @@ def test_vercel_configuration():
     config = json.loads((ROOT / "vercel.json").read_text(encoding="utf-8"))
     assert "builds" not in config, "functions and builds cannot be combined"
     assert config["functions"]["app.py"]["maxDuration"] == 60
+    [cron] = config["crons"]
+    minute, hour, *rest = cron["schedule"].split()
+    assert cron["path"] == "/api/cron/refresh" and minute.isdigit() and hour.isdigit() and rest == ["*", "*", "*"], "once a day at most"
+
+
+def test_caches_are_never_committed():
+    ignored = (ROOT / ".gitignore").read_text(encoding="utf-8").split("\n")
+    assert {"__pycache__/", ".pytest_cache/", "test-results/", ".scratch/"} <= set(ignored)

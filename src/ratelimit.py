@@ -12,11 +12,13 @@ logger = logging.getLogger(__name__)
 
 # bucket: (requests, window in seconds)
 LIMITS = {
-    "donate": (5, 3600),
+    "donate": (8, 3600),    # a billing notice or a choice of provider takes a second press
+    "identify": (40, 600),
     "remove": (10, 3600),
     "parse": (20, 600),
     "reading": (30, 600),
-    "analyze": (90, 600),   # one full analysis makes five stage calls, and one stronger line two
+    "count": (90, 600),     # stages that need no model: marks, comparison, company search
+    "analyze": (90, 600),   # one full analysis makes three model calls, and one stronger line two
     "generate": (40, 600),
     "health": (120, 600),
 }

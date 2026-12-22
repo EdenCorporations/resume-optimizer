@@ -1,15 +1,16 @@
-const KEY = "groq-session-key";
-export const KEY_FORMAT = /^gsk_[A-Za-z0-9]{40,80}$/;
+const KEY = "own-key";
 
+// The visitor's own key, in this tab only: { key, provider, name }. The server decides whose it is.
 export const sessionKey = {
-  get() { try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; } },
-  set(value) { sessionStorage.setItem(KEY, value); },
+  get() { try { return JSON.parse(sessionStorage.getItem(KEY)); } catch { return null; } },
+  set(value) { sessionStorage.setItem(KEY, JSON.stringify(value)); },
   clear() { try { sessionStorage.removeItem(KEY); } catch { /* storage blocked */ } },
 };
 
 export class ApiError extends Error {
-  constructor(message, code, retryAfter, blanks) {
+  constructor(message, code, retryAfter, blanks, providers) {
     super(message);
+    this.providers = providers;
     this.code = code;
     this.retryAfter = retryAfter;
     this.blanks = blanks;
@@ -18,7 +19,8 @@ export class ApiError extends Error {
 
 async function send(path, options, useKey) {
   const headers = { ...(options.headers || {}) };
-  if (useKey && sessionKey.get()) headers["X-Groq-Key"] = sessionKey.get();
+  const own = useKey && sessionKey.get();
+  if (own) Object.assign(headers, { "X-Own-Key": own.key, "X-Own-Key-Provider": own.provider });
   let response;
   try {
     response = await fetch(path, { ...options, headers });
@@ -31,7 +33,7 @@ async function send(path, options, useKey) {
   const fallback = response.status === 413 ? "This file is too large."
     : response.status === 504 ? "This took too long and was stopped. Try again."
       : "Something went wrong. Try again.";
-  throw new ApiError(error.message || fallback, error.code || `http_${response.status}`, error.retry_after, error.blanks);
+  throw new ApiError(error.message || fallback, error.code || `http_${response.status}`, error.retry_after, error.blanks, error.providers);
 }
 
 const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });

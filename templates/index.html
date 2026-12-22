@@ -9,7 +9,7 @@
       <ul class="keeps">
         <li>Pencil never goes into your file. Only ink does.</li>
         <li>We don’t pencil in skills, numbers or duties you didn’t write.</li>
-        <li>Your resume goes to Groq, which runs the language model{% if donations %}, sometimes under a key someone has lent{% endif %}. If Groq is down, a backup provider may be used. The job title and company are used for a web search. This site does not store your resume.</li>
+        <li>{% if readers|length > 1 %}Your resume goes to one or more of these companies, which run the language models: {{ readers[:-1]|join(", ") }} and {{ readers[-1] }}{% else %}Your resume goes to {{ readers[0] if readers else "the company your own key is from" }}, which runs the language model{% endif %}{% if donations %}. Some requests run under a key someone has lent{% endif %}. <a href="/keys#companies">What they do with it</a>. The job title and company are used for a web search. This site does not store your resume.</li>
       </ul>
     </div>
 

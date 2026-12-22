@@ -6,6 +6,7 @@ the browser holds the file, the results and the history.
 
 from __future__ import annotations
 
+import hmac
 import io
 import json
 import logging
@@ -21,11 +22,12 @@ from flask import Flask, current_app, jsonify, render_template, request, send_fi
 from werkzeug.exceptions import HTTPException
 
 from config import Settings
-from src import ats, compare, documents, exports, models, placeholders, research, stages
+from src import ats, compare, documents, exports, placeholders, providers, research, stages
 from src.documents import MIME, BlanksLeft, DocumentError
-from src.donations import KEY_FORMAT, DonationError, Donations
+from src.donations import BILLED_CAP, MAX_CAP, DonationError, Donations, identify
 from src.keypool import KeyPool
-from src.llm import LLMBusy, LLMClient, LLMError, SessionKeyRejected
+from src.llm import LLMBusy, LLMClient, LLMError, LLMNoKey, SessionKey, SessionKeyRejected
+from src.maintain import Maintainer
 from src.ratelimit import RateLimiter
 from src.storage import Store, StoreError, make_store
 from src.vault import Vault
@@ -46,9 +48,9 @@ SECURITY_HEADERS = {
 
 
 class RedactKeys(logging.Filter):
-    """Last line of defence: no Groq key or removal token reaches a log line."""
+    """Last line of defence: no key or removal token reaches a log line."""
 
-    _secret = re.compile(r"(gsk_|remove_)[A-Za-z0-9_-]{6,}")
+    _secret = providers.SECRET
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
@@ -78,6 +80,7 @@ class Services:
     pool: KeyPool
     llm: LLMClient
     donations: Donations
+    maintainer: Maintainer
     limiter: RateLimiter
     http: httpx.Client
 
@@ -88,14 +91,16 @@ def build_services(settings: Settings, store: Store | None = None, http: httpx.C
     # Without a configured secret, donations are off in production and this random
     # one only serves local runs and the hashing of rate-limit identifiers.
     vault = Vault(settings.key_encryption_secret or settings.redis_token or secrets.token_hex(32))
-    pool = KeyPool(store, vault, settings.groq_api_key, use_donated=settings.donations_enabled)
+    pool = KeyPool(store, vault, settings.groq_api_key, use_donated=settings.donations_enabled, enabled=settings.key_providers)
     llm = LLMClient(settings, pool, http)
+    maintainer = Maintainer(store, pool, llm)
+    llm.rescue = maintainer.rescue
     donations = Donations(
-        store, vault, llm.check_key, settings.groq_api_key,
+        store, vault, llm.list_models, settings.groq_api_key,
         settings.max_donated_keys, settings.donations_blocked_reason,
-        enabled=settings.donations_enabled,
+        enabled=settings.donations_enabled, key_providers=settings.key_providers, welcome=maintainer.welcome,
     )
-    return Services(settings, vault, pool, llm, donations, RateLimiter(store), http)
+    return Services(settings, vault, pool, llm, donations, maintainer, RateLimiter(store), http)
 
 
 def services() -> Services:
@@ -192,11 +197,27 @@ def _complete(text: str) -> str:
     return text
 
 
-def _session_key() -> str | None:
-    key = request.headers.get("X-Groq-Key", "").strip()
-    if key and not KEY_FORMAT.fullmatch(key):
-        raise ApiError("Your session key does not look like a Groq key.", "session_key_rejected", 400)
-    return key or None
+def _session_key() -> SessionKey | None:
+    # X-Groq-Key is what pages opened before there were other providers still send.
+    key = (request.headers.get("X-Own-Key") or request.headers.get("X-Groq-Key") or "").strip()
+    if not key:
+        return None
+    try:
+        return SessionKey(identify(key, services().settings.key_providers, request.headers.get("X-Own-Key-Provider", "")), key)
+    except DonationError as problem:
+        raise ApiError(str(problem), "session_key_rejected", 400) from None
+
+
+def _reads_resumes(settings: Settings) -> list[str]:
+    """Every company a resume may be sent to, for the privacy line on the start page."""
+    names = [providers.BY_ID["groq"].name] if settings.groq_api_key or not settings.donations_enabled else []
+    if settings.donations_enabled and not settings.donations_blocked_reason:
+        names += [providers.BY_ID[name].name for name in settings.key_providers]
+    if settings.openrouter_api_key:
+        names.append(providers.BY_ID["openrouter"].name)
+    if settings.gateway_api_key:
+        names.append("Vercel AI Gateway")
+    return list(dict.fromkeys(names))
 
 
 def _layout(body: dict) -> tuple[dict, int | None]:
@@ -271,11 +292,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
 
     @app.errorhandler(DonationError)
     def on_donation_error(error: DonationError):
-        return failure(str(error), error.code, error.status)
+        return failure(str(error), error.code, error.status, **error.details)
 
     @app.errorhandler(LLMError)
     def on_llm_error(error: LLMError):
-        status = 503 if isinstance(error, LLMBusy) else 400 if isinstance(error, SessionKeyRejected) else 502
+        status = 503 if isinstance(error, (LLMBusy, LLMNoKey)) else 400 if isinstance(error, SessionKeyRejected) else 502
         return failure(str(error), error.code, status, error.retry_after)
 
     @app.errorhandler(StoreError)
@@ -302,6 +323,11 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
 
     # -- pages --
 
+    @app.context_processor
+    def key_names():
+        names = [providers.BY_ID[name].name for name in settings.key_providers]
+        return {"key_names": f"{', '.join(names[:-1])} or {names[-1]}" if len(names) > 1 else names[0]}
+
     @app.get("/")
     def index():
         limits = {
@@ -310,7 +336,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
             "max_jd_chars": settings.max_jd_chars,
         }
         return render_template(
-            "index.html", limits=limits, donations=settings.donations_enabled,
+            "index.html", limits=limits, donations=settings.donations_enabled, readers=_reads_resumes(settings),
             prefill=prefilled_title(request.args.get("job_title", "")),
             data={"tones": list(stages.TONES), "blanks": placeholders.PATTERNS, "max_jobs": compare.MAX_JOBS},
         )
@@ -319,7 +345,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
     def keys():
         return render_template(
             "keys.html", page="keys", donations=settings.donations_enabled,
-            blocked_reason=settings.donations_blocked_reason,
+            blocked_reason=settings.donations_blocked_reason, max_cap=MAX_CAP, billed_cap=BILLED_CAP,
+            providers=[providers.BY_ID[name] for name in settings.key_providers],
             temporary=not settings.production and not settings.redis_configured,
         )
 
@@ -348,7 +375,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         return jsonify(documents.read_as_parser(data, filename, settings))
 
     @app.post("/api/compare")
-    @limited("analyze")
+    @limited("count")
     def compare_jobs():
         """Keyword coverage of one resume against up to three jobs. Uses no model."""
         body = _json_body()
@@ -366,7 +393,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         ]))
 
     @app.post("/api/stage/ats")
-    @limited("analyze")
+    @limited("count")
     def stage_ats():
         body = _json_body()
         inputs = _application(body)
@@ -374,7 +401,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         return jsonify(ats.run(inputs["resume"], inputs["job_description"], layout, pages, inputs["student"]))
 
     @app.post("/api/stage/research")
-    @limited("analyze")
+    @limited("count")
     def stage_research():
         body = _json_body()
         svc = services()
@@ -515,15 +542,44 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
     @limited("health")
     def pool_health():
         svc = services()
-        health = svc.pool.health(models.groq_text_models())
-        return jsonify({**health, "donations_open": not svc.donations.blocked_reason})
+        return jsonify({**svc.pool.health(), "donations_open": not svc.donations.blocked_reason})
+
+    @app.post("/api/pool/refresh")
+    @limited("health")
+    def pool_refresh():
+        """Sent by a page visit. Does nothing unless the model lists are a day old and nobody else is on it."""
+        return jsonify({"refreshed": services().maintainer.refresh_if_stale()})
+
+    @app.get("/api/cron/refresh")
+    def cron_refresh():
+        """Called once a day by Vercel, which sends CRON_SECRET."""
+        secret = settings.cron_secret
+        sent = request.headers.get("Authorization", "")
+        if not secret or not hmac.compare_digest(sent.encode(), f"Bearer {secret}".encode()):
+            raise ApiError("Not allowed.", "forbidden", 401)
+        return jsonify({"refreshed": services().maintainer.refresh()})
+
+    @app.post("/api/keys/identify")
+    @limited("identify")
+    def identify_key():
+        """Name the provider of a key from its format. The key is not sent anywhere or kept."""
+        body = _json_body()
+        key, choice = body.get("key"), body.get("provider")
+        provider = identify(key.strip() if isinstance(key, str) else "", settings.key_providers, choice if isinstance(choice, str) else "")
+        return jsonify({
+            "id": provider.id, "name": provider.name, "bills": provider.bills, "cost": provider.cost_note,
+            "keys_url": provider.keys_url, "rule": provider.terms_note, "data": provider.data.summary, "suggested_cap": BILLED_CAP if provider.bills else None,
+        })
 
     @app.post("/api/keys/donate")
     @limited("donate")
     def donate():
         body = _json_body()
-        key = body.get("key")
-        result = services().donations.donate(key.strip() if isinstance(key, str) else "", body.get("consent") is True)
+        key, choice = body.get("key"), body.get("provider")
+        result = services().donations.donate(
+            key.strip() if isinstance(key, str) else "", body.get("consent") is True,
+            choice if isinstance(choice, str) else "", body.get("daily_limit"), body.get("billing_ok") is True,
+        )
         return jsonify(result), 201
 
     @app.post("/api/keys/remove")

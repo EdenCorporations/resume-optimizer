@@ -6,12 +6,13 @@ import json
 
 import pytest
 
-from src import keypool, models
+from src import catalog, models
 from src.donations import Donations
 from src.keypool import KeyPool
 from src.llm import (
-    LLMBusy, LLMClient, LLMTooLong, LLMUnavailable, SessionKeyRejected, parse_duration, strict_schema,
+    LLMBusy, LLMClient, LLMTooLong, LLMUnavailable, SessionKey, SessionKeyRejected, strict_schema,
 )
+from src.providers import BY_ID, Model, parse_duration
 from src.stages import GapOutput, LetterOutput, ScoreOutput, SuggestionOutput
 from tests.conftest import OWNER, groq_key
 
@@ -19,7 +20,7 @@ BIG, SMALL, EXTRA = models.GROQ_TEXT_DEFAULT
 
 
 def add(store, vault, *letters):
-    donations = Donations(store, vault, lambda key: (True, ""))
+    donations = Donations(store, vault, lambda provider, key: [Model("openai/gpt-oss-120b", "text")])
     return [donations.donate(groq_key(letter), True)["removal_token"] for letter in letters]
 
 
@@ -144,7 +145,7 @@ def test_rejected_key_is_quarantined_and_not_used_again(pool, llm, network, stor
     for _ in range(6):
         ask(llm)
     assert [key for key, _ in network.calls].count(groq_key("a")) == 1
-    health = pool.health(models.groq_text_models())
+    health = pool.health()
     assert (health["keys_active"], health["keys_paused"]) == (1, 1)
 
 
@@ -162,9 +163,9 @@ def test_decommissioned_model_is_dropped_for_everyone(pool, llm, network, store,
     for _ in range(4):
         ask(llm)
     assert [model for _, model in network.calls].count(BIG) == 1
-    assert pool.health(models.groq_text_models())["models_available"] == 2
-    clock.advance(keypool.DROP_SECONDS + 5)
-    assert pool.health(models.groq_text_models())["models_available"] == 3
+    assert pool.health()["models_available"] == 2
+    clock.advance(catalog.DROP_SECONDS + 5)
+    assert pool.health()["models_available"] == 3
 
 
 def test_missing_model_needs_the_owner_or_two_donors(store, vault, clock, network, http, settings):
@@ -174,11 +175,11 @@ def test_missing_model_needs_the_owner_or_two_donors(store, vault, clock, networ
     network.fail(404, key=groq_key("a"), model=BIG, code="model_not_found")
     for _ in range(4):
         ask(llm)
-    assert pool.health(models.groq_text_models())["models_available"] == 3, "one donor's blocked model must not affect others"
+    assert pool.health()["models_available"] == 3, "one donor's blocked model must not affect others"
     network.fail(404, key=groq_key("b"), model=BIG, code="model_not_found")
     for _ in range(3):
         ask(llm)
-    assert pool.health(models.groq_text_models())["models_available"] == 2
+    assert pool.health()["models_available"] == 2
 
 
 def test_invalid_output_is_retried_on_another_model_without_cooldown(pool, llm, network):
@@ -193,7 +194,7 @@ def test_invalid_output_is_retried_on_another_model_without_cooldown(pool, llm, 
     network.rules.append(broken)
     assert ask(llm).body.startswith("Dear")
     assert network.calls == [(OWNER, BIG), (OWNER, SMALL)]
-    assert pool.health(models.groq_text_models())["keys_ready"] == 1
+    assert pool.health()["keys_ready"] == 1
 
 
 def test_oversized_request_is_reported_as_too_long(llm, network):
@@ -209,17 +210,18 @@ def test_gateway_is_used_after_groq(settings, pool, http, network, clock):
     network.fail(500, key=OWNER)
     assert ask(llm).body
     assert network.calls[-1] == ("gw", models.GATEWAY_TEXT_DEFAULT[0])
-    assert "reasoning_effort" not in network.payloads[-1]
+    assert "reasoning_effort" not in network.payloads[-1] and network.payloads[-1]["temperature"] == 0.3 and network.payloads[-1]["max_tokens"] == 100
 
 
 def test_session_key_is_the_only_key_used_and_is_never_stored(llm, network, store, vault):
     add(store, vault, "a")
     mine = groq_key("m")
+    own = SessionKey(BY_ID["groq"], mine)
     before = json.dumps(network.redis._data)
-    ask(llm, session_key=mine)
+    ask(llm, session_key=own)
     network.fail(429, key=mine, headers={"retry-after": "60"})
     with pytest.raises(LLMBusy):
-        ask(llm, session_key=mine)
+        ask(llm, session_key=own)
     assert {key for key, _ in network.calls} == {mine}
     assert json.dumps(network.redis._data) == before
 
@@ -227,7 +229,7 @@ def test_session_key_is_the_only_key_used_and_is_never_stored(llm, network, stor
 def test_rejected_session_key_is_reported(llm, network):
     network.fail(401, key=groq_key("m"))
     with pytest.raises(SessionKeyRejected):
-        ask(llm, session_key=groq_key("m"))
+        ask(llm, session_key=SessionKey(BY_ID["groq"], groq_key("m")))
     assert len(network.calls) == 1
 
 
@@ -238,14 +240,14 @@ def test_owner_key_still_works_while_redis_is_down(llm, network):
 
 def test_health_is_aggregate_only(pool, store, vault):
     add(store, vault, "a", "b")
-    health = pool.health(models.groq_text_models())
-    assert set(health) == {"status", "keys_active", "keys_ready", "keys_resting", "keys_paused", "models_available"}
+    health = pool.health()
+    assert set(health) == {"status", "keys_active", "keys_ready", "keys_resting", "keys_paused", "models_available", "providers"}
     assert (health["status"], health["keys_active"], health["keys_ready"]) == ("ready", 3, 3)
 
 
 def test_empty_pool(store, vault, clock, settings, http):
     pool = KeyPool(store, vault, "", clock, use_donated=True)
-    assert pool.health(models.groq_text_models())["status"] == "empty"
+    assert pool.health()["status"] == "empty"
     with pytest.raises(LLMUnavailable, match="your own key"):
         ask(LLMClient(settings, pool, http, clock=clock, sleep=clock.advance))
 
@@ -276,7 +278,8 @@ def test_model_configuration(monkeypatch):
     assert models.groq_text_models() == list(models.GROQ_TEXT_DEFAULT)
 
 
-def test_custom_model_gets_json_object_mode(llm, network):
-    llm.structured(LetterOutput, "system", "user", max_tokens=50, prefer=["custom/model"])
+def test_custom_model_gets_json_object_mode(llm, network, monkeypatch):
+    monkeypatch.setenv("GROQ_MODELS", "custom/model")
+    ask(llm)
     assert network.payloads[-1]["response_format"] == {"type": "json_object"}
     assert "JSON" in network.payloads[-1]["messages"][0]["content"]

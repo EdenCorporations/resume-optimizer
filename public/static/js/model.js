@@ -74,6 +74,34 @@ export const tally = (check) => ({
   ink: check.edits.filter(isInk).length,
 });
 
+// What became of the suggestions. A step that failed, was refused or found nothing is never
+// described as "nothing left to decide": each has its own words and, where it helps, a way to ask again.
+export function outcome(check) {
+  const step = check.stages?.suggestions;
+  if (!step || step.state === "running") {
+    if (!step?.until) return { kind: "running", text: "Reading and marking. You can read along." };
+    return { kind: "waiting", text: step.why === "rate_limited" ? "The suggestions are waiting: too many requests came from this connection. They try again by themselves."
+      : "The suggestions are waiting for the limit to clear. They try again by themselves." };
+  }
+  if (step.state === "failed") {
+    const why = { busy: "the limit is reached", rate_limited: "too many requests came from this connection", interrupted: "the page was closed too soon", offline: "the connection failed" }[step.code];
+    return { kind: "failed", text: why ? `No suggestions yet: ${why}.` : "The suggestions step failed, so there are none to show.", again: "Try again" };
+  }
+  if (check.edits.some(isPencil)) return { kind: "open", text: "Pencil stays out of your file." };
+  if (check.edits.some((edit) => edit.kind === "suggested" || edit.kind === "answers" || edit.was)) return { kind: "decided", text: "Nothing left to decide." };
+  const refused = check.rejected?.length || 0;
+  if (refused) return { kind: "refused", text: `${refused === 1 ? "The one suggestion" : `All ${refused} suggestions`} failed our honesty check, so there is nothing to show.`, again: "Ask again" };
+  if (check.results.suggestions?.suggestions.length) return { kind: "taken", text: "The suggestions were all for lines you have already changed.", again: "Ask again" };
+  return { kind: "none", text: "The model suggested no changes to this resume.", again: "Ask again" };
+}
+
+// "1 in ink, 6 in pencil", or what went wrong, for lists of saved checks.
+export function summary(check) {
+  const { pencil, ink } = tally(check);
+  const { kind, text } = outcome(check);
+  return ["open", "decided"].includes(kind) ? `${ink} in ink, ${pencil} in pencil.` : `${ink ? `${ink} in ink. ` : ""}${text}`;
+}
+
 export const exportEdits = (check) => check.edits.filter(isInk).map(({ id, kind, original, replacement }) => ({
   id, original, replacement, insert: kind === "added",
 }));

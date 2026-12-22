@@ -8,6 +8,7 @@ Run it, then point the app at it:
 Answers fit the sample resume. MOCK_DELAY sets seconds per call, MOCK_FAIL is a
 comma-separated list of stages that should fail, and MOCK_BUSY is a list of
 stages that are rate limited unless the visitor sends a key of their own.
+Tests give each server its own settings instead, so that one never affects another.
 """
 
 from __future__ import annotations
@@ -17,6 +18,11 @@ import os
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+# A right answer to the fixed test new models are given (src/maintain.py).
+TEST_ANSWER = {"suggestions": [
+    {"section": "Experience", "original_text": "Responsible for weekly stock reports in Excel for 3 shops.", "replacement_text": "Produced weekly stock reports in Excel for 3 shops.", "reason": "Shorter.", "question": ""},
+    {"section": "Experience", "original_text": "Helped with moving 1,200 book records to a new system.", "replacement_text": "Helped move 1,200 book records to a new system.", "reason": "Shorter.", "question": ""},
+]}
 MODELS = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 ANSWERS: dict[str, dict] = {
@@ -196,6 +202,8 @@ def rewrites(payload: dict) -> dict:
 def answer(payload: dict) -> str:
     """The canned message content for one chat completion request."""
     shape = payload.get("response_format", {}).get("json_schema", {}).get("name", "")
+    if "Robin Vale" in str(payload["messages"][-1]["content"]):
+        return json.dumps(TEST_ANSWER)
     if shape == "rewriteoutput":
         return json.dumps(rewrites(payload))
     if shape in ANSWERS:
@@ -218,6 +226,10 @@ def completion(payload: dict) -> dict:
     }
 
 
+def from_environment() -> dict:
+    return {"delay": os.getenv("MOCK_DELAY", "0.6"), "fail": os.getenv("MOCK_FAIL", ""), "busy": os.getenv("MOCK_BUSY", ""), "retry": "40", "answers": {}}
+
+
 class Handler(BaseHTTPRequestHandler):
     def _reply(self, status: int, body: dict, headers: dict | None = None) -> None:
         data = json.dumps(body).encode()
@@ -235,14 +247,18 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         payload = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
         shape = payload.get("response_format", {}).get("json_schema", {}).get("name", "")
-        time.sleep(float(os.getenv("MOCK_DELAY", "0.6")) * {"scoreoutput": 1, "gapoutput": 1.6, "suggestionoutput": 2.4}.get(shape, 1))
-        if shape and shape in os.getenv("MOCK_FAIL", "").split(","):
+        mock = getattr(self.server, "mock", None) or from_environment()
+        time.sleep(float(mock["delay"]) * {"scoreoutput": 1, "gapoutput": 1.6, "suggestionoutput": 2.4}.get(shape, 1))
+        if shape and shape in mock["fail"].split(","):
             self._reply(500, {"error": {"message": "mock failure"}})
             return
-        if shape in os.getenv("MOCK_BUSY", "").split(",") and self.headers.get("Authorization") == "Bearer gsk_local":
-            self._reply(429, {"error": {"message": "mock limit"}}, {"retry-after": "40"})
+        if shape in mock["busy"].split(",") and self.headers.get("Authorization") == "Bearer gsk_local":
+            self._reply(429, {"error": {"message": "mock limit"}}, {"retry-after": mock["retry"]})
             return
-        self._reply(200, completion(payload))
+        reply = completion(payload)
+        if shape in mock["answers"]:
+            reply["choices"][0]["message"]["content"] = json.dumps(mock["answers"][shape])
+        self._reply(200, reply)
 
     def log_message(self, *args):
         pass

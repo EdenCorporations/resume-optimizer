@@ -4,64 +4,97 @@
 <div class="keys on-red">
   {% if donations %}
   <h1>A key on loan, not given away</h1>
-  <p class="pitch">This tool is free because people lend it Groq API keys, and requests take turns across all of them. <span id="pool"></span></p>
+  <p class="pitch">This tool is free because people lend it API keys, and requests take turns across all of them. <span id="pool"></span></p>
 
   {% if blocked_reason %}
-  <div class="slip whole"><div class="main"><h2>Donations are switched off</h2><p>{{ blocked_reason }} No key can be lent until that is fixed.</p></div></div>
+  <div class="slip whole"><div class="main"><h2>Lending is switched off</h2><p>{{ blocked_reason }} No key can be lent until that is fixed.</p></div></div>
   {% else %}
   <div class="slip">
     <div class="main">
       <h2>Loan slip</h2>
       {% if temporary %}<p class="hint">Local mode: keys are held in memory and are lost when the server restarts.</p>{% endif %}
       <ul class="terms">
-        <li><b>Used for</b><span>Other people’s requests. Their resume text passes through your Groq account.</span></li>
-        <li><b>Costs you</b><span>It counts against your Groq limits. If billing is turned on, it can cost you money.</span></li>
-        <li><b>Best practice</b><span>Create a separate key just for this, so you can revoke it without breaking anything else.</span></li>
+        <li><b>We take</b><span>Keys from {{ key_names }}. <a href="#companies">What each one costs and does with prompts</a></span></li>
+        <li><b>Used for</b><span>Other people’s requests. Their resume text passes through your account.</span></li>
+        <li><b>Costs you</b><span>We use free plans and free models first. Some companies bill for every request. With those we run only low-cost models, at about one US cent or less for a typical request, and you set a daily limit.</span></li>
+        <li><b>Best practice</b><span>Create a separate key just for this, with a spending limit if the company offers one. Then you can revoke it without breaking anything else.</span></li>
         <li><b>Kept</b><span>Encrypted before it is stored. Never shown again.</span></li>
-        <li><b>Return</b><span>Any time, with the stub. Or revoke it in the <a href="https://console.groq.com/keys" rel="noopener">Groq console</a>, and it stops being used the first time Groq rejects it.</span></li>
+        <li><b>Return</b><span>Any time, with the stub. Or revoke it where you made it, and we stop using it the first time it is rejected.</span></li>
       </ul>
       <form id="donate-form" novalidate>
         <div class="fl">
-          <label for="key">Groq API key</label>
-          <input type="password" id="key" autocomplete="off" spellcheck="false" aria-describedby="key-hint donate-error">
-          <p class="hint" id="key-hint">Starts with gsk_. We test it with Groq before we accept it.</p>
+          <label for="key">API key</label>
+          <input type="password" id="key" autocomplete="off" spellcheck="false" aria-describedby="key-hint key-about donate-error">
+          <p class="hint" id="key-hint">We can tell which company it is from by its format. It is sent to that company only, to test it.</p>
+        </div>
+        <div id="key-choice"></div>
+        <div id="key-about" class="about" role="status" hidden></div>
+        <div class="fl">
+          <label for="daily-limit">Most requests a day</label>
+          <input type="number" id="daily-limit" inputmode="numeric" min="1" max="{{ max_cap }}" step="1" aria-describedby="daily-limit-hint">
+          <p class="hint" id="daily-limit-hint">We stop for the day when it is reached. Left empty, it is {{ billed_cap }} for a company that bills for every request, and no limit for the others.</p>
+        </div>
+        <div class="risk">
+          <h3>This could cost you your account</h3>
+          <p>The company’s rules may forbid sharing a key, or pooling keys from several accounts. If it objects, it could limit or close the account this key belongs to. <span id="key-rule"></span></p>
         </div>
         <label class="agree" for="consent">
           <input type="checkbox" id="consent" aria-describedby="donate-error">
-          <span>I own this key. I agree that it will run other people’s requests and that the usage counts against my limits.</span>
+          <span>I own this key. I agree that it will run other people’s requests, that the usage counts against my limits and may cost me money, and I accept the risk that the company limits or closes my account.</span>
         </label>
         <p class="err" id="donate-error" hidden></p>
         <button type="submit" class="btn pen" id="donate-submit">Test and lend this key</button>
       </form>
-      <p id="lent" hidden><b id="lent-title"></b> Keep the stub. It is the only way to return the key from this page.</p>
+      <p id="lent" hidden><b id="lent-title"></b> <span id="lent-state"></span> Keep the stub. It is the only way to return the key from this page.</p>
     </div>
     <div class="stub" id="stub">
       <h2 id="stub-title" tabindex="-1">Your stub</h2>
-      <p class="token blank" id="token">Your removal token is printed here once Groq accepts the key. It is shown once.</p>
+      <p class="token blank" id="token">Your removal token is printed here once the key passes its test. It is shown once.</p>
       <button type="button" class="btn pen" id="copy-token" hidden>Copy token</button>
     </div>
   </div>
   {% endif %}
   {% else %}
   <h1>Bring your own key</h1>
-  <p class="pitch">Everyone here shares one Groq limit. When it runs out, a free key of your own gets you moving again, for this session only.</p>
+  <p class="pitch">Everyone here shares one limit. When it runs out, a key of your own gets you moving again, for this session only.</p>
   {% endif %}
 
   <section class="slip whole" id="own-key" aria-labelledby="own-title">
     <div class="main">
       <h2 id="own-title">Use your own key for this session</h2>
       <ol class="steps">
-        <li>Open the <a href="https://console.groq.com/keys" rel="noopener">Groq console</a> and sign in. A free account is enough.</li>
-        <li>Create an API key and copy it. It starts with gsk_.</li>
+        <li>Pick a company from <a href="#companies">the list below</a> and sign in there. Groq has a free plan, which is enough.</li>
+        <li>Create an API key and copy it.</li>
         <li>Paste it here, then go back to your resume.</li>
       </ol>
       <div id="own-key-form"></div>
       <ul class="terms">
         <li><b>Where it stays</b><span>In this tab, until you close it or press “Forget my key”. It goes with each of your requests and is never saved on our server.</span></li>
-        <li><b>Whose limits</b><span>Yours. If billing is on in your Groq account, use can cost you money.</span></li>
+        <li><b>Whose limits</b><span>Yours. If the company bills you, use can cost you money. We run the same low-cost models as for everyone.</span></li>
         <li><b>Who else uses it</b><span>Nobody. It only ever runs your own requests.</span></li>
       </ul>
       <p><a class="btn" href="/" id="back-to-work">Back to your resume</a></p>
+    </div>
+  </section>
+
+  <section class="slip whole" id="companies" aria-labelledby="companies-title">
+    <div class="main">
+      <h2 id="companies-title">The companies we take keys from</h2>
+      <p>On the accounts people are likely to use, none of these trains on prompts by default. Where a company does not say whether people may read them, we say so. We checked on {{ providers[0].data.checked }}. Companies change their rules, so follow the link before you decide.</p>
+      <ul class="ruled companies">
+        {% for provider in providers %}
+        <li>
+          <h3>{{ provider.name }}</h3>
+          <ul class="terms">
+            <li><b>Cost</b><span>{{ provider.cost_note }}</span></li>
+            <li><b>Your prompts</b><span>{{ provider.data.summary }} <a href="{{ provider.data.source }}" rel="noopener">{{ provider.name }} on data</a></span></li>
+            <li><b>People reading them</b><span>{{ provider.data.review }}</span></li>
+            {% if donations %}<li><b>Lending a key</b><span>{{ provider.terms_note }} <a href="{{ provider.terms_url }}" rel="noopener">{{ provider.name }} terms</a></span></li>{% endif %}
+            <li><b>Get a key</b><span><a href="{{ provider.keys_url }}" rel="noopener">{{ provider.name }} keys</a>. They start with <span translate="no">{{ provider.key_hint }}</span></span></li>
+          </ul>
+        </li>
+        {% endfor %}
+      </ul>
     </div>
   </section>
 
@@ -70,7 +103,7 @@
     {% if not donations %}<p>We no longer take keys and don’t use the ones we have. Your removal token still deletes yours.</p>{% endif %}
     <label for="removal-token">Removal token</label>
     <input type="text" id="removal-token" autocomplete="off" spellcheck="false" aria-describedby="remove-hint remove-result">
-    <p id="remove-hint">Starts with remove_. If you lost it, revoke the key in the Groq console instead.</p>
+    <p id="remove-hint">Starts with remove_. If you lost it, revoke the key where you made it instead.</p>
     <p id="remove-result" class="result" hidden></p>
     <button type="submit" class="btn">{{ "Return this key" if donations else "Delete this key" }}</button>
   </form>

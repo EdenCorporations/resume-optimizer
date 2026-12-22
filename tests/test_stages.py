@@ -116,9 +116,15 @@ def test_session_key_header(client, network, body):
     assert bad.get_json()["error"]["code"] == "session_key_rejected" and len(network.calls) == 1
 
 
-def test_analysis_is_rate_limited(client, body):
+def test_analysis_is_rate_limited(client, body, monkeypatch):
+    # Hold the clock still: a run that crosses into the next ten-minute window would get fresh allowance.
+    limiter = client.application.extensions["resume_optimizer"].limiter
+    monkeypatch.setattr(limiter, "_clock", lambda: 1_000_000.0)
     codes = [post(client, "ats", body).status_code for _ in range(91)]
     assert codes.count(200) == 90 and codes[-1] == 429
+    assert post(client, "suggestions", body).status_code == 200, "marks counted by code do not use up the model's allowance"
+    limited = post(client, "ats", body).get_json()["error"]
+    assert limited["code"] == "rate_limited" and limited["retry_after"] > 0
 
 
 def test_resume_text_is_never_logged(client, network, body, caplog, monkeypatch):

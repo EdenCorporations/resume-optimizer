@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src import guard
 from src.keywords import label
-from src.llm import LLMClient, LLMError, LLMUnavailable, SessionKeyRejected
+from src.llm import LLMClient, LLMError, LLMUnavailable, SessionKey, SessionKeyRejected
 from src.wording import JobQuotes, origins
 
 logger = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ def _context(
 
 
 def score(
-    llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False, session_key: str | None = None,
+    llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False, session_key: SessionKey | None = None,
 ) -> dict:
     result = llm.structured(
         ScoreOutput,
@@ -155,7 +155,7 @@ def score(
 
 
 def gaps(
-    llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False, session_key: str | None = None,
+    llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False, session_key: SessionKey | None = None,
 ) -> dict:
     result = llm.structured(
         GapOutput,
@@ -183,7 +183,7 @@ def _tidy(text: str) -> str:
 
 
 def suggestions(
-    llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False, session_key: str | None = None,
+    llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False, session_key: SessionKey | None = None,
 ) -> dict:
     result = llm.structured(
         SuggestionOutput,
@@ -191,9 +191,15 @@ def suggestions(
         "Propose up to 10 replacements that make existing facts clearer and closer to the job's wording.\n"
         "- original_text must be copied exactly from a single line of the resume, without the bullet character.\n"
         "- Prefer whole bullets or sentences, and never edit the same line twice.\n"
-        "- Keep every number exactly as written. Do not add numbers or placeholders such as X%.\n"
+        "- Keep every number, skill, tool, employer, qualification and name that is in the line, and keep every item of a list. "
+        "You may reorder a list. If a shorter line would lose a fact, leave the line alone.\n"
+        "- Copy numbers and their units exactly. Do not add numbers or placeholders such as X%.\n"
         "- Outside the summary, use only facts from the line itself. Do not bring in tools, results or teams from other lines.\n"
-        "- Do not upgrade responsibility: 'helped with' must stay 'helped', and 'worked on' must not become 'built' or 'led'.\n"
+        "- Do not upgrade responsibility: 'helped with' must stay 'helped', and 'worked on' must not become 'built' or 'led'. "
+        "'We' and 'as a team' must stay shared work.\n"
+        "- Change a verb only for a plain one of the same size, such as 'made' to 'produced', 'looked at' to 'reviewed' or "
+        "'responsible for weekly reporting' to 'produced weekly reports'. Never 'designed', 'managed', 'improved' or 'drove' unless the line says so.\n"
+        "- Add no purpose, audience or praise: no 'to support decisions', 'for stakeholders', 'successfully' or 'high-quality'.\n"
         "- Keep every limit the candidate wrote: 'some', 'about', 'intern', 'class project', 'volunteer'.\n"
         "- Do not change what happened or widen it. 'Loyalty emails' must not become 'loyalty promotions'.\n"
         "- Good edits cut vague openings, put the action first, bring a result next to its cause and use shorter words.\n"
@@ -259,7 +265,7 @@ def _plain_questions(line: str) -> list[dict]:
 
 def strengthen_questions(
     llm: LLMClient, resume: str, job_title: str, job_description: str, line: str, student: bool = False,
-    session_key: str | None = None,
+    session_key: SessionKey | None = None,
 ) -> dict:
     """One to three short questions about a line. Never fails for want of a model."""
     try:
@@ -301,7 +307,7 @@ def usable_answers(answers: list[str]) -> str:
 
 def strengthen(
     llm: LLMClient, resume: str, job_title: str, job_description: str, line: str, answers: list[str],
-    student: bool = False, session_key: str | None = None,
+    student: bool = False, session_key: SessionKey | None = None,
 ) -> dict:
     """Rewrite one line from the resume and the person's answers, or say why not."""
     facts = usable_answers(answers)
@@ -311,7 +317,7 @@ def strengthen(
         RewriteOutput,
         "You rewrite one line of a resume. " + RULES + "\n\n"
         "Use only facts in the line and in the candidate's answers. Give up to 3 versions, the best first, each one line of at "
-        "most 35 words. Copy numbers exactly and keep words such as 'about' or 'nearly' with them. Keep 'helped', "
+        "most 35 words. Copy numbers exactly and keep words such as 'about' or 'nearly' with them. Keep every skill, tool, name and number in the line. Keep 'helped', "
         "'worked on' and similar unless the answers say otherwise. Do not say that one thing caused another unless the "
         "candidate did. No placeholders.",
         f"{_context(resume, job_title, job_description, student=student)}\n\n<line>\n{line}\n</line>\n\n<answers>\n{facts}\n</answers>",
@@ -338,7 +344,7 @@ def strengthen(
 def cover_letter(
     llm: LLMClient, resume: str, job_title: str, job_description: str, company: str = "",
     tone: str = "plain", research: list[dict] | None = None, student: bool = False, not_known: list[str] | None = None,
-    session_key: str | None = None,
+    session_key: SessionKey | None = None,
 ) -> dict:
     notes = "\n".join(f"- {row['title']}: {row['snippet']}" for row in (research or [])[:6])
     user = _context(resume, job_title, job_description, company, student, not_known)
@@ -361,7 +367,7 @@ def cover_letter(
 
 def interview(
     llm: LLMClient, resume: str, job_title: str, job_description: str, student: bool = False,
-    not_known: list[str] | None = None, session_key: str | None = None,
+    not_known: list[str] | None = None, session_key: SessionKey | None = None,
 ) -> dict:
     result = llm.structured(
         InterviewOutput,
