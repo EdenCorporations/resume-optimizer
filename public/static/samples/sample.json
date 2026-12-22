@@ -1,0 +1,7 @@
+{
+  "file": "/static/samples/sample-resume.docx",
+  "file_name": "sample-resume.docx",
+  "job_title": "Senior Data Analyst",
+  "company": "",
+  "job_description": "We are a grocery delivery company looking for a Senior Data Analyst to join our operations team.\n\nWhat you will do\n- Build and maintain dashboards in Tableau or Looker that store and warehouse managers rely on\n- Write clear, efficient SQL against our Snowflake data warehouse\n- Design and analyse A/B testing for pricing and promotions\n- Work with stakeholders in finance, planning and customer service to turn questions into analysis\n- Document data definitions and mentor two junior analysts\n\nWhat we are looking for\n- 5+ years in data analysis, ideally in retail, logistics or e-commerce\n- Strong SQL and Python, including pandas\n- Experience with forecasting and statistics\n- Clear written communication and stakeholder management\n\nNice to have\n- dbt or Airflow\n- Experience with supply chain data"
+}

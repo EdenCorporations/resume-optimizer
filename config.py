@@ -1,54 +1,88 @@
-"""Central configuration for the Resume Optimizer application."""
+"""Runtime settings, read from the environment each time ``Settings.load`` runs."""
+
+from __future__ import annotations
 
 import os
+from dataclasses import dataclass
+
 from dotenv import load_dotenv
 
 load_dotenv()
 
+MIN_SECRET_LENGTH = 32
 
-class Config:
-    """Application configuration loaded from environment variables."""
 
-    # Groq API
-    GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-    GROQ_MODEL = os.getenv(
-        "GROQ_MODEL", "meta-llama/llama-4-maverick-17b-128e-instruct"
-    )
+def _int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
 
-    # Flask
-    SECRET_KEY = os.getenv("SECRET_KEY", "resume-optimizer-dev-key")
-    MAX_CONTENT_LENGTH = int(os.getenv("MAX_CONTENT_LENGTH", 16 * 1024 * 1024))  # 16MB
 
-    # Vercel / Storage
-    IS_VERCEL = bool(os.getenv("VERCEL", ""))
-    BLOB_READ_WRITE_TOKEN = os.getenv("BLOB_READ_WRITE_TOKEN", "")
+@dataclass(frozen=True)
+class Settings:
+    groq_api_key: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    gateway_api_key: str = ""
+    gateway_base_url: str = "https://ai-gateway.vercel.sh/v1"
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    brave_api_key: str = ""
+    firecrawl_api_key: str = ""
 
-    # Vercel AI Gateway (free $5/mo credit, auto-OIDC on Vercel)
-    AI_GATEWAY_API_KEY = os.getenv("AI_GATEWAY_API_KEY", "")
+    redis_url: str = ""
+    redis_token: str = ""
+    key_encryption_secret: str = ""
+    production: bool = False
+    on_vercel: bool = False
 
-    # Research APIs (all optional — free tiers)
-    BRAVE_API_KEY = os.getenv("BRAVE_API_KEY", "")
-    FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY", "")
+    # Vercel rejects request bodies above 4.5 MB, so stay below that.
+    max_upload_bytes: int = 4 * 1024 * 1024
+    max_pages: int = 8
+    max_resume_chars: int = 30_000
+    max_jd_chars: int = 15_000
 
-    # OpenRouter API (for vision classification / OCR — free model)
-    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-    OPENROUTER_MODEL = os.getenv(
-        "OPENROUTER_MODEL", "nvidia/nemotron-nano-12b-v2-vl:free"
-    )
-
-    # Paths (used in local/dev mode only)
-    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-    UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
-    OUTPUT_FOLDER = os.path.join(BASE_DIR, "outputs")
+    # One stage must finish well inside the 60 second function limit.
+    stage_budget_seconds: float = 45.0
+    attempt_timeout_seconds: float = 25.0
+    max_attempts: int = 6
+    max_donated_keys: int = 500
 
     @classmethod
-    def validate(cls):
-        """Validate that required configuration is present."""
-        if not cls.GROQ_API_KEY:
-            raise ValueError(
-                "GROQ_API_KEY is required. Set it in your .env file."
-            )
-        # Only create local dirs when NOT on Vercel (read-only filesystem)
-        if not cls.IS_VERCEL:
-            os.makedirs(cls.UPLOAD_FOLDER, exist_ok=True)
-            os.makedirs(cls.OUTPUT_FOLDER, exist_ok=True)
+    def load(cls) -> "Settings":
+        env = os.getenv
+        on_vercel = bool(env("VERCEL", ""))
+        return cls(
+            groq_api_key=env("GROQ_API_KEY", "").strip(),
+            groq_base_url=(env("GROQ_BASE_URL", "") or cls.groq_base_url).rstrip("/"),
+            gateway_api_key=(env("AI_GATEWAY_API_KEY", "") or env("VERCEL_OIDC_TOKEN", "")).strip(),
+            openrouter_api_key=env("OPENROUTER_API_KEY", "").strip(),
+            brave_api_key=env("BRAVE_API_KEY", "").strip(),
+            firecrawl_api_key=env("FIRECRAWL_API_KEY", "").strip(),
+            redis_url=(env("UPSTASH_REDIS_REST_URL", "") or env("KV_REST_API_URL", "")).strip().rstrip("/"),
+            redis_token=(env("UPSTASH_REDIS_REST_TOKEN", "") or env("KV_REST_API_TOKEN", "")).strip(),
+            key_encryption_secret=env("KEY_ENCRYPTION_SECRET", ""),
+            # Every Vercel deployment runs on several instances, so in-memory
+            # storage is never good enough there, previews included.
+            production=on_vercel or env("APP_ENV", "").lower() == "production",
+            on_vercel=on_vercel,
+            max_upload_bytes=_int("MAX_UPLOAD_BYTES", cls.max_upload_bytes),
+            max_pages=_int("MAX_PAGES", cls.max_pages),
+        )
+
+    @property
+    def redis_configured(self) -> bool:
+        return bool(self.redis_url and self.redis_token)
+
+    @property
+    def donations_blocked_reason(self) -> str:
+        """Why donations are off, or an empty string when they can be accepted."""
+        if self.key_encryption_secret and len(self.key_encryption_secret) < MIN_SECRET_LENGTH:
+            return f"KEY_ENCRYPTION_SECRET must be at least {MIN_SECRET_LENGTH} characters."
+        if not self.production:
+            return ""
+        if not self.redis_configured:
+            return "Key storage is not configured on this deployment."
+        if not self.key_encryption_secret:
+            return "Key encryption is not configured on this deployment."
+        return ""

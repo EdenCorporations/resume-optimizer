@@ -1,83 +1,102 @@
-# 🚀 Resume Optimizer
+# Resume Optimizer
 
-**AI-Powered Deep Research & Auto-Edit Resume Tool**
+Check a resume against one job description, review suggested edits word by word, and download the
+result with its original formatting.
 
-> **Ideated by [Fredrick Xavier](https://www.linkedin.com/in/fredrickxavier)**
+**Ideated by [Fredrick Xavier](https://www.linkedin.com/in/fredrickxavier).**
+Built by [EdenCORP](https://github.com/EdenCorporations).
+Source: [github.com/EdenCorporations/resume-optimizer](https://github.com/EdenCorporations/resume-optimizer)
 
-📦 **GitHub:** [github.com/EdenCorporations/resume-optimizer](https://github.com/EdenCorporations/resume-optimizer)
+## What it does
 
-Upload your `.docx` or `.pdf` resume, provide a target job description, and let Llama-4-Maverick analyze, score, and intelligently optimize your resume — while preserving every bit of original formatting.
+- Reads DOCX and PDF resumes. Scans are transcribed by a vision model when one is available.
+- Suggests edits as word-level diffs. Accept, reject or reword each one; only accepted edits reach the file.
+- Edits DOCX and PDF files in place, keeping fonts, bold, colours and layout. If an edit cannot be placed
+  safely it is reported, and a plain DOCX or PDF copy is offered.
+- Scores readability and keyword coverage with fixed rules, and skills, experience and results with a model.
+  Every score has a reason. If scoring fails, it says "Couldn't score this".
+- Lists matched and missing terms, strengths and gaps.
+- Writes a cover letter in a chosen tone, and interview questions with talking points.
+- Keeps past checks in the browser only, with a clear-all button.
+- Runs on a shared pool of donated Groq keys, the owner's key, or a visitor's own key for one session.
 
-## Features
+### Honesty checks
 
-- **PDF & DOCX Support** — Upload either format; PDFs get in-place editing via PyMuPDF
-- **Visual Intelligence** — Embedded images are classified (headshot vs. resume content) using AI vision
-- **Smart OCR** — Image-heavy resumes are automatically OCR'd and rebuilt for ATS compliance
-- **Deep Research Agent** — Live web research on role, industry trends, company culture
-- **Gap Analysis** — AI-driven comparison of your resume vs. a "Success Profile"
-- **Section Scoring** — Skills, Experience, Impact rated 0-100
-- **Technical & Cultural Match** — Split scoring when a target company is provided
-- **ATS Simulator** — Warns about format issues that confuse Applicant Tracking Systems
-- **Auto-Optimize** — In-place editing that preserves bold, fonts, margins, layouts
-- **Interview Prep PDF** — Likely questions based on your resume's weaknesses
-- **Cover Letter Drafter** — References specific research findings
-- **Interview Talking Points** — Defend every auto-applied edit (download separate PDF)
+Prompts ask the model not to invent anything, and `src/guard.py` checks the answer. An edit is thrown out if its
+original text is not in the resume, or if it adds a number, a known skill, a credential or a claim of more
+responsibility. Cover letter sentences with unsupported figures are removed. These checks catch common
+inventions, not every possible one, so read each edit before accepting it.
 
-## Quick Start
-            
+## Run it locally
+
+Needs Python 3.12 or newer.
+
 ```bash
-# Clone
 git clone https://github.com/EdenCorporations/resume-optimizer.git
 cd resume-optimizer
-
-# Virtual Env (Recommended)
 python3 -m venv .venv
 source .venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure
-cp .env.example .env
-# Edit .env and add your GROQ_API_KEY
-
-# Run
-python app.py
+pip install -r requirements-dev.txt
+cp .env.example .env      # then add GROQ_API_KEY
+python app.py             # http://localhost:5001
 ```
 
-Open [http://localhost:5001](http://localhost:5001) in your browser.
+To work on the interface without a key, start `python -m tests.mock_groq` and run the app with
+`GROQ_BASE_URL=http://127.0.0.1:5099` and `GROQ_API_KEY=gsk_local`.
 
-## Environment Variables
+Tests use no network:
 
-| Variable | Required | Description |
+```bash
+python -m pytest
+```
+
+## Environment variables
+
+| Variable | Needed for | Notes |
 |---|---|---|
-| `GROQ_API_KEY` | ✅ Yes | Groq API key for LLM calls |
-| `OPENROUTER_API_KEY` | Optional | OpenRouter key for vision OCR & image classification (free model) |
-| `BLOB_READ_WRITE_TOKEN` | For Vercel | Vercel Blob storage token |
-| `AI_GATEWAY_API_KEY` | Optional | Vercel AI Gateway key |
-| `BRAVE_API_KEY` | Optional | Brave Search API for deep research |
-| `FIRECRAWL_API_KEY` | Optional | Firecrawl API for deep research |
+| `GROQ_API_KEY` | Analysis | The owner's key. It joins the pool. Without it, only donated or visitor keys are used. |
+| `KEY_ENCRYPTION_SECRET` | Donated keys | At least 32 characters. Changing it makes stored keys unreadable. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Donated keys, shared limits | `KV_REST_API_URL` and `KV_REST_API_TOKEN` also work. |
+| `AI_GATEWAY_API_KEY` | Optional | Vercel AI Gateway, used when every Groq key fails. |
+| `OPENROUTER_API_KEY` | Optional | Tried first for reading scans. |
+| `BRAVE_API_KEY`, `FIRECRAWL_API_KEY` | Optional | Company research. DuckDuckGo is the fallback. |
+| `GROQ_MODELS`, `GROQ_VISION_MODELS`, `AI_GATEWAY_MODELS`, `OPENROUTER_MODELS` | Optional | Comma-separated overrides of `src/models.py`. |
+| `MAX_UPLOAD_BYTES`, `MAX_PAGES` | Optional | Default 4 MB and 8 pages. |
 
-## Tech Stack
+If Redis or the encryption secret is missing in production, donations are switched off and the page says so.
+Analysis still runs on the owner's key, with rate limits counted per server instance.
 
-| Component | Technology |
+## Donated keys
+
+- A key is checked for format, tested against Groq, then encrypted with AES-256-GCM. An HMAC fingerprint catches
+  duplicates. The key is never returned or logged; at most its last four characters are shown.
+- The donor gets a removal token once. Only its hash is stored.
+- A shared Redis counter rotates keys across instances. A rate-limited key rests for the time Groq asks, per
+  model. A key Groq rejects is paused and skipped.
+- One stage makes at most 6 Groq attempts, and starts no new ones after 45 seconds.
+- `GET /api/pool/health` returns totals only.
+
+## How it is built
+
+| Path | Purpose |
 |---|---|
-| LLM | Groq SDK → Llama-4-Maverick |
-| Vision / OCR | OpenRouter → nvidia/nemotron-nano-12b-v2-vl (free) |
-| DOCX Processing | python-docx (run-level editing) |
-| PDF Processing | PyMuPDF (in-place redact-and-reinsert) + pdfplumber |
-| Image Analysis | Pillow + Vision LLM classification |
-| PDF Generation | ReportLab |
-| Web Research | DuckDuckGo Search |
-| Web Framework | Flask |
-| Deployment | Vercel (Python serverless) |
-| UI | Vanilla HTML/CSS/JS (dark mode) |
+| `app.py` | Routes, input checks, error handling |
+| `config.py`, `src/models.py` | Settings, and every model id |
+| `src/stages.py`, `src/llm.py` | Prompts and schemas, model calls with failover |
+| `src/keypool.py`, `src/donations.py`, `src/vault.py`, `src/storage.py` | Key pool |
+| `src/ats.py`, `src/keywords.py`, `src/guard.py` | Fixed-rule scoring and honesty checks |
+| `src/docx_editor.py`, `src/pdf_editor.py`, `src/documents.py`, `src/exports.py` | Documents |
+| `public/static`, `templates` | Interface: plain HTML, CSS and JavaScript modules. See [DESIGN.md](DESIGN.md). |
 
-## Credits
+The browser calls each stage separately: `/api/parse`, then `/api/stage/ats`, `research`, `score`, `gaps` and
+`suggestions` in parallel, then `cover-letter` and `interview` on request. The server stores no resumes.
 
-- **Ideated by** [Fredrick Xavier](https://www.linkedin.com/in/fredrickxavier)
-- **Built by** [EdenCORP](https://github.com/EdenCorporations)
+## Deploy on Vercel
 
-## License
+Vercel detects the Flask app in `app.py` and serves `public/` from its CDN. `vercel.json` sets a 60 second limit.
+Set the variables above, add an Upstash Redis database, and deploy.
 
-MIT
+## Licence
+
+MIT, see [LICENSE](LICENSE). Archivo and Source Serif 4 are under the SIL Open Font License; their licences are in
+`public/static/fonts`.

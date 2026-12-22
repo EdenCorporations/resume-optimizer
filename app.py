@@ -1,363 +1,442 @@
-"""
-Resume Optimizer – Flask Application
+"""Resume Optimizer: Flask application.
 
-Main entry point for the web application. Handles file uploads,
-orchestrates the analysis pipeline, and serves results.
-
-Works on both local development (filesystem) and Vercel (Blob storage).
+The server keeps no resumes. Each stage endpoint takes the text it needs, and
+the browser holds the file, the results and the history.
 """
 
-import os
+from __future__ import annotations
+
 import io
-import uuid
+import json
 import logging
-import traceback
-import urllib.parse
-import requests
-from flask import Flask, request, jsonify, send_file, render_template, redirect, Response
+import re
+import secrets
+from dataclasses import dataclass
+from functools import wraps
+from typing import Callable
 
-from config import Config
-from src.blob_storage import BlobStorage
-from src.research_engine import ResearchEngine
-from src.llm_analyzer import LLMAnalyzer
-from src.resume_editor import ResumeEditor
-from src.pdf_editor import PdfEditor
-from src.pdf_generator import PDFGenerator
-from src.document_processor import DocumentProcessor
+import httpx
+from flask import Flask, current_app, jsonify, render_template, request, send_file
+from werkzeug.exceptions import HTTPException
 
-# ------------------------------------------------------------------ #
-#  Setup
-# ------------------------------------------------------------------ #
+from config import Settings
+from src import ats, documents, exports, models, research, stages
+from src.documents import MIME, DocumentError
+from src.donations import KEY_FORMAT, DonationError, Donations
+from src.keypool import KeyPool
+from src.llm import LLMBusy, LLMClient, LLMError, SessionKeyRejected
+from src.ratelimit import RateLimiter
+from src.storage import Store, StoreError, make_store
+from src.vault import Vault
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-)
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("resume_optimizer")
 
-app = Flask(__name__)
-app.config["MAX_CONTENT_LENGTH"] = Config.MAX_CONTENT_LENGTH
-app.config["SECRET_KEY"] = Config.SECRET_KEY
-
-# Initialize blob storage (auto-detects Vercel vs local)
-blob_storage = BlobStorage()
-
-ALLOWED_EXTENSIONS = {"docx", "pdf"}
-
-
-def allowed_file(filename: str) -> bool:
-    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+MAX_JSON_BYTES = 400_000
+MAX_EDITS = 40
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+        "form-action 'self'; frame-ancestors 'none'"
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+}
 
 
-# ------------------------------------------------------------------ #
-#  Routes
-# ------------------------------------------------------------------ #
+class RedactKeys(logging.Filter):
+    """Last line of defence: no Groq key or removal token reaches a log line."""
+
+    _secret = re.compile(r"(gsk_|remove_)[A-Za-z0-9_-]{6,}")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        if self._secret.search(message):
+            record.msg, record.args = self._secret.sub(r"\1[redacted]", message), ()
+        return True
 
 
-@app.route("/")
-def index():
-    """Serve the main UI page."""
-    return render_template("index.html")
+def configure_logging() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    for handler in logging.getLogger().handlers:
+        handler.addFilter(RedactKeys())
+    for noisy in ("httpx", "httpcore", "ddgs", "primp"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
-@app.route("/analyze", methods=["POST"])
-def analyze():
-    """
-    Full analysis pipeline:
-    1. Read uploaded .docx (in-memory or disk depending on env)
-    2. Extract text
-    3. Run web research
-    4. Run LLM analysis
-    5. Optionally apply suggestions
-    6. Generate PDFs (in-memory)
-    7. Upload all outputs to Blob / save locally
-    8. Return results JSON with download URLs
-    """
-    try:
-        # --- Validate inputs ---
-        if "resume" not in request.files:
-            return jsonify({"error": "No resume file uploaded"}), 400
-
-        file = request.files["resume"]
-        if file.filename == "" or not allowed_file(file.filename):
-            return jsonify({"error": "Please upload a .docx or .pdf file"}), 400
-
-        job_title = request.form.get("job_title", "").strip()
-        job_description = request.form.get("job_description", "").strip()
-        company_name = request.form.get("company_name", "").strip() or None
-        auto_apply = request.form.get("auto_apply", "false").lower() == "true"
-
-        if not job_title:
-            return jsonify({"error": "Job title is required"}), 400
-        if not job_description:
-            return jsonify({"error": "Job description is required"}), 400
-
-        # --- Validate API key ---
-        if not Config.GROQ_API_KEY:
-            return jsonify({
-                "error": "GROQ_API_KEY not configured. Add it to your .env file."
-            }), 500
-
-        # Ensure directories exist (no-op on Vercel)
-        Config.validate()
-
-        # --- Read uploaded file into memory ---
-        session_id = str(uuid.uuid4())[:8]
-        original_name = file.filename.replace(" ", "_")
-        # Keep only safe chars
-        original_name = "".join(c for c in original_name if c.isalnum() or c in "._-")
-        file_bytes = file.read()
-        file_ext = original_name.rsplit(".", 1)[-1].lower() if "." in original_name else ""
-        logger.info("Read uploaded file: %s (%d bytes, type: %s)", original_name, len(file_bytes), file_ext)
-
-        # --- Step 1: Process document (extract text, handle images) ---
-        doc_processor = DocumentProcessor(
-            openrouter_api_key=Config.OPENROUTER_API_KEY,
-            openrouter_model=Config.OPENROUTER_MODEL,
-        )
-        processing_result = doc_processor.process(file_bytes, original_name)
-        resume_text = processing_result.text
-        process_notes = processing_result.process_notes
-        logger.info(
-            "Extracted %d characters (type=%s, images=%s, image_heavy=%s)",
-            len(resume_text), file_ext, processing_result.has_images, processing_result.image_heavy,
-        )
-
-        # Override auto-apply if document processor says so (image-heavy)
-        if processing_result.auto_apply_override is not None:
-            auto_apply = processing_result.auto_apply_override
-            logger.info("Auto-apply overridden to %s by document processor", auto_apply)
-
-        if len(resume_text) < 50:
-            return jsonify({
-                "error": "The uploaded document appears to be empty or too short."
-            }), 400
-
-        # --- Step 2: Web Research ---
-        research_engine = ResearchEngine()
-        success_profile = research_engine.research(
-            job_title=job_title,
-            job_description=job_description,
-            company_name=company_name,
-        )
-
-        # --- Step 3: LLM Analysis ---
-        analyzer = LLMAnalyzer(
-            api_key=Config.GROQ_API_KEY,
-            model=Config.GROQ_MODEL,
-            gateway_api_key=Config.AI_GATEWAY_API_KEY,
-        )
-        analysis = analyzer.analyze(
-            resume_text=resume_text,
-            job_title=job_title,
-            job_description=job_description,
-            success_profile=success_profile,
-        )
-
-        # --- Step 4: Apply suggestions (if auto-apply) ---
-        optimized_resume_url = None
-        edit_results = None
-        if auto_apply and analysis.get("suggestions"):
-            if file_ext == "pdf":
-                # Use PdfEditor for in-place PDF editing
-                pdf_editor = PdfEditor(file_bytes)
-                edit_results = pdf_editor.apply_suggestions(analysis["suggestions"])
-                optimized_buffer = pdf_editor.save_to_bytesio()
-                optimized_filename = f"{session_id}_optimized_{original_name}"
-                optimized_resume_url = blob_storage.upload_file(
-                    optimized_buffer.getvalue(), optimized_filename, "application/pdf"
-                )
-                pdf_editor.close()
-            else:
-                # Use existing ResumeEditor for DOCX
-                editor = ResumeEditor(file_bytes)
-                edit_results = editor.apply_suggestions(analysis["suggestions"])
-                optimized_buffer = editor.save_to_bytesio()
-                optimized_filename = f"{session_id}_optimized_{original_name}"
-                optimized_resume_url = blob_storage.save_docx(optimized_buffer, optimized_filename)
-            logger.info("Optimized resume stored: %s", optimized_resume_url)
-
-        # --- Step 5: Generate PDFs (all in-memory) ---
-        interview_prep_url = None
-        cover_letter_url = None
-        talking_points_url = None
-        pdf_gen = PDFGenerator()
-
-        if analysis.get("interview_questions"):
-            interview_buffer = pdf_gen.generate_interview_prep(
-                questions=analysis["interview_questions"],
-                job_title=job_title,
-            )
-            interview_filename = f"{session_id}_interview_prep.pdf"
-            interview_prep_url = blob_storage.save_pdf(interview_buffer, interview_filename)
-
-        if analysis.get("cover_letter"):
-            cover_letter_buffer = pdf_gen.generate_cover_letter(
-                cover_letter_text=analysis["cover_letter"],
-                job_title=job_title,
-                company_name=company_name or "Target Company",
-            )
-            cover_letter_filename = f"{session_id}_cover_letter.pdf"
-            cover_letter_url = blob_storage.save_pdf(cover_letter_buffer, cover_letter_filename)
-
-        # Generate talking points as a SEPARATE PDF
-        if analysis.get("suggestions"):
-            tp_buffer = pdf_gen.generate_talking_points_pdf(
-                suggestions=analysis["suggestions"],
-                job_title=job_title,
-            )
-            tp_filename = f"{session_id}_talking_points.pdf"
-            talking_points_url = blob_storage.save_pdf(tp_buffer, tp_filename)
-
-        # --- Build download URLs ---
-        downloads = {
-            "optimized_resume": blob_storage.get_download_url(optimized_resume_url) if optimized_resume_url else None,
-            "interview_prep": blob_storage.get_download_url(interview_prep_url) if interview_prep_url else None,
-            "cover_letter": blob_storage.get_download_url(cover_letter_url) if cover_letter_url else None,
-            "talking_points": blob_storage.get_download_url(talking_points_url) if talking_points_url else None,
-        }
-
-        # --- Build response ---
-        response = {
-            "success": True,
-            "scores": analysis.get("scores", {}),
-            "ats_score": analysis.get("ats_score", 0),
-            "ats_warnings": analysis.get("ats_warnings", []),
-            "gap_analysis": analysis.get("gap_analysis", ""),
-            "suggestions": analysis.get("suggestions", []),
-            "interview_questions": analysis.get("interview_questions", []),
-            "cover_letter": analysis.get("cover_letter", ""),
-            "overall_summary": analysis.get("overall_summary", ""),
-            "auto_applied": auto_apply,
-            "edit_results": edit_results,
-            "downloads": downloads,
-            "research_summary": {
-                "company": company_name or "Not specified",
-                "cultural_tone": success_profile.get("cultural_tone", "balanced"),
-            },
-            "file_type": file_ext,
-            "process_notes": process_notes,
-        }
-
-        return jsonify(response)
-
-    except Exception as e:
-        logger.error("Analysis failed: %s\n%s", str(e), traceback.format_exc())
-        return jsonify({"error": f"Analysis failed: {str(e)}"}), 500
+class ApiError(Exception):
+    def __init__(self, message: str, code: str = "bad_request", status: int = 400, retry_after: int | None = None):
+        super().__init__(message)
+        self.message, self.code, self.status, self.retry_after = message, code, status, retry_after
 
 
-@app.route("/download/<filename>")
-def download(filename):
-    """Serve generated output files for download (local dev only)."""
-    from werkzeug.utils import secure_filename
-    safe_name = secure_filename(filename)
-    file_path = os.path.join(Config.OUTPUT_FOLDER, safe_name)
-
-    if not os.path.exists(file_path):
-        return jsonify({"error": "File not found"}), 404
-
-    return send_file(file_path, as_attachment=True, download_name=safe_name)
+@dataclass
+class Services:
+    settings: Settings
+    vault: Vault
+    pool: KeyPool
+    llm: LLMClient
+    donations: Donations
+    limiter: RateLimiter
+    http: httpx.Client
 
 
-@app.route("/api/proxy-download")
-def proxy_download():
-    """
-    Proxy a Vercel Blob URL and serve it as an attachment download.
-    Query params: url (blob URL), name (desired filename).
-    """
-    blob_url = request.args.get("url", "")
-    name = request.args.get("name", "download")
-
-    if not blob_url:
-        return jsonify({"error": "url parameter required"}), 400
-
-    # Security: only proxy from known blob domains
-    from urllib.parse import urlparse
-    parsed = urlparse(blob_url)
-    allowed_hosts = (
-        "blob.vercel-storage.com",
-        ".public.blob.vercel-storage.com",
+def build_services(settings: Settings, store: Store | None = None, http: httpx.Client | None = None) -> Services:
+    store = store or make_store(settings.redis_url, settings.redis_token)
+    http = http or httpx.Client(follow_redirects=False)
+    # Without a configured secret, donations are off in production and this random
+    # one only serves local runs and the hashing of rate-limit identifiers.
+    vault = Vault(settings.key_encryption_secret or settings.redis_token or secrets.token_hex(32))
+    pool = KeyPool(store, vault, settings.groq_api_key)
+    llm = LLMClient(settings, pool, http)
+    donations = Donations(
+        store, vault, llm.check_key, settings.groq_api_key,
+        settings.max_donated_keys, settings.donations_blocked_reason,
     )
-    if not any(parsed.hostname and (parsed.hostname == h or parsed.hostname.endswith(h)) for h in allowed_hosts):
-        return jsonify({"error": "Invalid URL"}), 403
+    return Services(settings, vault, pool, llm, donations, RateLimiter(store), http)
 
-    try:
-        resp = requests.get(blob_url, timeout=30, stream=True)
-        resp.raise_for_status()
 
-        content_type = resp.headers.get("Content-Type", "application/octet-stream")
+def services() -> Services:
+    return current_app.extensions["resume_optimizer"]
 
-        return Response(
-            resp.iter_content(chunk_size=8192),
-            content_type=content_type,
-            headers={
-                "Content-Disposition": f'attachment; filename="{name}"',
-                "Cache-Control": "no-cache",
-            },
+
+def _client() -> str:
+    svc = services()
+    address = request.remote_addr or "unknown"
+    if svc.settings.on_vercel:
+        # Vercel sets this header itself, so visitors cannot forge it.
+        address = request.headers.get("x-vercel-forwarded-for", address).split(",")[0].strip()
+    return svc.vault.client_id(address)
+
+
+def limited(bucket: str) -> Callable:
+    def decorate(view: Callable) -> Callable:
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            delay = services().limiter.check(bucket, _client())
+            if delay:
+                raise ApiError("Too many requests from your connection. Please wait a little.", "rate_limited", 429, delay)
+            return view(*args, **kwargs)
+        return wrapper
+    return decorate
+
+
+# -- input helpers ---------------------------------------------------------
+
+
+def _json_body() -> dict:
+    if (request.content_length or 0) > MAX_JSON_BYTES:
+        raise ApiError("This request is too large.", "too_large", 413)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise ApiError("Expected a JSON object.")
+    return body
+
+
+def _text(body: dict, name: str, label: str, limit: int, required: bool = True) -> str:
+    value = body.get(name, "")
+    if not isinstance(value, str):
+        raise ApiError(f"{label} must be text.")
+    value = value.replace("\r\n", "\n").replace("\x00", "").strip()
+    if required and not value:
+        raise ApiError(f"{label} is required.", "missing_field")
+    if len(value) > limit:
+        raise ApiError(f"{label} is too long. The limit is {limit:,} characters.", "too_long")
+    return value
+
+
+def _application(body: dict) -> dict:
+    settings = services().settings
+    resume = _text(body, "resume_text", "Resume text", settings.max_resume_chars)
+    if len(resume) < 100:
+        raise ApiError("The resume text is too short to analyse.", "too_short")
+    return {
+        "resume": resume,
+        "job_title": _text(body, "job_title", "Job title", 150),
+        "job_description": _text(body, "job_description", "Job description", settings.max_jd_chars),
+    }
+
+
+def _session_key() -> str | None:
+    key = request.headers.get("X-Groq-Key", "").strip()
+    if key and not KEY_FORMAT.fullmatch(key):
+        raise ApiError("Your session key does not look like a Groq key.", "session_key_rejected", 400)
+    return key or None
+
+
+def _layout(body: dict) -> tuple[dict, int | None]:
+    raw = body.get("layout") if isinstance(body.get("layout"), dict) else {}
+    layout = {name: bool(raw.get(name)) for name in ("images", "columns", "tables", "text_boxes", "scanned")}
+    pages = body.get("pages")
+    return layout, pages if isinstance(pages, int) and 0 < pages < 100 else None
+
+
+def _upload() -> tuple[bytes, str]:
+    upload = request.files.get("resume")
+    if upload is None or not upload.filename:
+        raise ApiError("Choose a resume to upload.", "missing_file")
+    limit = services().settings.max_upload_bytes
+    data = upload.stream.read(limit + 1)
+    if len(data) > limit:
+        raise ApiError(f"This file is larger than {limit // (1024 * 1024)} MB.", "too_large", 413)
+    return data, upload.filename
+
+
+def _download_name(filename: str, suffix: str, extension: str) -> str:
+    stem = re.sub(r"[^\w .-]", "", filename.rsplit(".", 1)[0]).strip(" .")[:80] or "resume"
+    return f"{stem}{suffix}.{extension}"
+
+
+def _send(data: bytes, kind: str, name: str):
+    return send_file(io.BytesIO(data), mimetype=MIME[kind], as_attachment=True, download_name=name)
+
+
+# -- application -----------------------------------------------------------
+
+
+def create_app(settings: Settings | None = None, store: Store | None = None, http: httpx.Client | None = None) -> Flask:
+    settings = settings or Settings.load()
+    app = Flask(__name__, static_folder="public/static", static_url_path="/static")
+    app.config["MAX_CONTENT_LENGTH"] = settings.max_upload_bytes + MAX_JSON_BYTES
+    app.config["MAX_FORM_MEMORY_SIZE"] = MAX_JSON_BYTES
+    app.json.sort_keys = False
+    app.extensions["resume_optimizer"] = build_services(settings, store, http)
+
+    @app.after_request
+    def harden(response):
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
+        if request.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    # -- errors --
+
+    def failure(message: str, code: str, status: int, retry_after: int | None = None):
+        response = jsonify({"error": {"code": code, "message": message, "retry_after": retry_after}})
+        response.status_code = status
+        if retry_after:
+            response.headers["Retry-After"] = str(retry_after)
+        return response
+
+    @app.errorhandler(ApiError)
+    def on_api_error(error: ApiError):
+        return failure(error.message, error.code, error.status, error.retry_after)
+
+    @app.errorhandler(DocumentError)
+    def on_document_error(error: DocumentError):
+        return failure(str(error), "bad_document", 422)
+
+    @app.errorhandler(DonationError)
+    def on_donation_error(error: DonationError):
+        return failure(str(error), error.code, error.status)
+
+    @app.errorhandler(LLMError)
+    def on_llm_error(error: LLMError):
+        status = 503 if isinstance(error, LLMBusy) else 400 if isinstance(error, SessionKeyRejected) else 502
+        return failure(str(error), error.code, status, error.retry_after)
+
+    @app.errorhandler(StoreError)
+    def on_store_error(error: StoreError):
+        logger.error("Store failure: %s", error)
+        return failure("Shared storage is not reachable right now. Nothing was changed.", "store_unavailable", 503)
+
+    @app.errorhandler(HTTPException)
+    def on_http_error(error: HTTPException):
+        if request.path.startswith("/api/"):
+            message = "This file is too large." if error.code == 413 else error.name
+            return failure(message, "http_error", error.code or 500)
+        return error
+
+    @app.errorhandler(Exception)
+    def on_unexpected(error: Exception):
+        # Type and location only: messages and tracebacks can carry resume text.
+        frame = error.__traceback__
+        while frame and frame.tb_next:
+            frame = frame.tb_next
+        where = f"{frame.tb_frame.f_code.co_name}:{frame.tb_lineno}" if frame else "unknown"
+        logger.error("Unhandled %s in %s at %s", type(error).__name__, request.endpoint, where)
+        return failure("Something went wrong on our side. Please try again.", "internal", 500)
+
+    # -- pages --
+
+    @app.get("/")
+    def index():
+        limits = {
+            "max_upload_mb": settings.max_upload_bytes // (1024 * 1024),
+            "max_pages": settings.max_pages,
+            "max_jd_chars": settings.max_jd_chars,
+        }
+        return render_template("index.html", limits=limits, tones=list(stages.TONES))
+
+    @app.get("/keys")
+    def keys():
+        return render_template(
+            "keys.html",
+            blocked_reason=settings.donations_blocked_reason,
+            temporary=not settings.production and not settings.redis_configured,
         )
-    except Exception as e:
-        logger.error("Proxy download failed: %s", e)
-        return jsonify({"error": "Download failed"}), 502
 
+    # -- analysis --
 
-@app.route("/whatsapp-share", methods=["POST"])
-def whatsapp_share():
-    """
-    Generate a WhatsApp share URL for a file.
-
-    Accepts JSON: { "file_url": "...", "filename": "..." }
-    Returns: { "whatsapp_url": "https://wa.me/?text=..." }
-    """
-    try:
-        data = request.get_json()
-        file_url = data.get("file_url", "")
-        filename = data.get("filename", "My Optimized Resume")
-
-        if not file_url:
-            return jsonify({"error": "file_url is required"}), 400
-
-        message = f"Check out my optimized resume: {filename}\n{file_url}"
-        encoded_message = urllib.parse.quote(message)
-        whatsapp_url = f"https://wa.me/?text={encoded_message}"
-
-        return jsonify({"whatsapp_url": whatsapp_url})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/api/cleanup", methods=["POST"])
-def cleanup():
-    """Cleanup old files (called by cron or manually)."""
-    try:
-        result = blob_storage.cleanup_old_files(max_age_hours=24)
-        return jsonify({"success": True, **result})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
-
-
-@app.route("/api/llm-status", methods=["GET"])
-def llm_status():
-    """Return status of all LLM endpoints (for debugging round-robin)."""
-    try:
-        from src.llm_provider import LLMProvider
-
-        provider = LLMProvider(
-            groq_api_key=Config.GROQ_API_KEY,
-            gateway_api_key=Config.AI_GATEWAY_API_KEY,
+    @app.post("/api/parse")
+    @limited("parse")
+    def parse():
+        data, filename = _upload()
+        session_key = _session_key()
+        svc = services()
+        parsed = documents.parse(
+            data, filename, svc.settings, lambda images: svc.llm.read_images(images, session_key)
         )
         return jsonify({
-            "endpoint_count": provider.endpoint_count,
-            "endpoints": provider.get_status(),
+            "text": parsed.text, "file_type": parsed.file_type, "pages": parsed.pages,
+            "editable": parsed.editable, "notes": parsed.notes, "layout": parsed.layout,
         })
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+
+    @app.post("/api/stage/ats")
+    @limited("analyze")
+    def stage_ats():
+        body = _json_body()
+        inputs = _application(body)
+        layout, pages = _layout(body)
+        return jsonify(ats.run(inputs["resume"], inputs["job_description"], layout, pages))
+
+    @app.post("/api/stage/research")
+    @limited("analyze")
+    def stage_research():
+        body = _json_body()
+        svc = services()
+        return jsonify(research.run(
+            _text(body, "job_title", "Job title", 150),
+            _text(body, "company", "Company", 120, required=False), svc.settings, svc.http,
+        ))
+
+    @app.post("/api/stage/score")
+    @limited("analyze")
+    def stage_score():
+        return jsonify(stages.score(services().llm, **_application(_json_body()), session_key=_session_key()))
+
+    @app.post("/api/stage/gaps")
+    @limited("analyze")
+    def stage_gaps():
+        return jsonify(stages.gaps(services().llm, **_application(_json_body()), session_key=_session_key()))
+
+    @app.post("/api/stage/suggestions")
+    @limited("analyze")
+    def stage_suggestions():
+        return jsonify(stages.suggestions(services().llm, **_application(_json_body()), session_key=_session_key()))
+
+    @app.post("/api/stage/cover-letter")
+    @limited("analyze")
+    def stage_cover_letter():
+        body = _json_body()
+        tone = body.get("tone", "plain")
+        if tone not in stages.TONES:
+            raise ApiError("Unknown tone.")
+        findings = [
+            {"title": str(row.get("title", ""))[:140], "snippet": str(row.get("snippet", ""))[:320]}
+            for row in (body.get("research") or [])[:6] if isinstance(row, dict)
+        ] if isinstance(body.get("research"), list) else []
+        return jsonify(stages.cover_letter(
+            services().llm, **_application(body), tone=tone, research=findings,
+            company=_text(body, "company", "Company", 120, required=False), session_key=_session_key(),
+        ))
+
+    @app.post("/api/stage/interview")
+    @limited("analyze")
+    def stage_interview():
+        return jsonify(stages.interview(services().llm, **_application(_json_body()), session_key=_session_key()))
+
+    # -- documents --
+
+    @app.post("/api/generate")
+    @limited("generate")
+    def generate():
+        """Apply accepted edits to the original upload and return the file."""
+        data, filename = _upload()
+        try:
+            raw = json.loads(request.form.get("edits", ""))
+            edits = [
+                {"id": str(e["id"])[:20], "original": str(e["original"]), "replacement": str(e["replacement"])}
+                for e in raw
+            ]
+        except (ValueError, KeyError, TypeError):
+            raise ApiError("The list of accepted edits is not valid.") from None
+        if not edits:
+            raise ApiError("Accept at least one edit first.", "no_edits")
+        if len(edits) > MAX_EDITS or any(len(e["original"]) > 2000 or len(e["replacement"]) > 2000 for e in edits):
+            raise ApiError("There are too many edits, or one of them is too long.", "too_long")
+        output, kind, results = documents.apply_edits(data, filename, edits, services().settings)
+        response = _send(output, kind, _download_name(filename, " (edited)", kind))
+        failed = [{"id": row["id"], "reason": row["reason"]} for row in results if not row["applied"]]
+        response.headers["X-Edit-Results"] = json.dumps({"applied": len(results) - len(failed), "failed": failed})
+        return response
+
+    @app.post("/api/export")
+    @limited("generate")
+    def export():
+        """Build a new DOCX or PDF from text the browser already has."""
+        body = _json_body()
+        kind, target = body.get("format"), body.get("kind")
+        if kind not in MIME:
+            raise ApiError("Choose DOCX or PDF.")
+        title = _text(body, "job_title", "Job title", 150, required=False)
+        if target == "resume":
+            blocks = exports.resume_blocks(_text(body, "text", "Resume text", settings.max_resume_chars))
+            name = "resume-plain"
+        elif target == "cover-letter":
+            blocks, name = exports.letter_blocks(_text(body, "text", "Cover letter", 12_000)), "cover-letter"
+        elif target == "interview":
+            rows = body.get("questions")
+            if not isinstance(rows, list) or not rows:
+                raise ApiError("There are no questions to export.")
+            questions = [
+                {
+                    "question": str(row.get("question", ""))[:600], "why": str(row.get("why", ""))[:600],
+                    "talking_points": [str(point)[:600] for point in (row.get("talking_points") or [])[:6]],
+                }
+                for row in rows[:20] if isinstance(row, dict)
+            ]
+            blocks, name = exports.interview_blocks(questions, title), "interview-preparation"
+        else:
+            raise ApiError("Unknown document.")
+        if kind == "docx":
+            return _send(exports.to_docx(blocks), "docx", f"{name}.docx")
+        try:
+            return _send(exports.to_pdf(blocks, name.replace("-", " ").capitalize()), "pdf", f"{name}.pdf")
+        except exports.UnprintableText:
+            raise ApiError(
+                "This text uses characters the PDF fonts do not cover. Download it as DOCX instead.", "unprintable", 422
+            ) from None
+
+    # -- key pool --
+
+    @app.get("/api/pool/health")
+    @limited("health")
+    def pool_health():
+        svc = services()
+        health = svc.pool.health(models.groq_text_models())
+        return jsonify({**health, "donations_open": not svc.donations.blocked_reason})
+
+    @app.post("/api/keys/donate")
+    @limited("donate")
+    def donate():
+        body = _json_body()
+        key = body.get("key")
+        result = services().donations.donate(key.strip() if isinstance(key, str) else "", body.get("consent") is True)
+        return jsonify(result), 201
+
+    @app.post("/api/keys/remove")
+    @limited("remove")
+    def remove():
+        token = _json_body().get("token")
+        return jsonify(services().donations.remove(token.strip() if isinstance(token, str) else ""))
+
+    return app
 
 
-# ------------------------------------------------------------------ #
-#  Main
-# ------------------------------------------------------------------ #
+configure_logging()
+app = create_app()
 
 if __name__ == "__main__":
-    Config.validate()
-    logger.info("Starting Resume Optimizer on http://localhost:5001")
-    app.run(debug=True, host="0.0.0.0", port=5001)
+    app.run(host="127.0.0.1", port=5001)

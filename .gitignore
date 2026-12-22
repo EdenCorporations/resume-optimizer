@@ -1,5 +1,7 @@
 # Environment
 .env
+.env.*
+!.env.example
 .venv/
 venv/
 env/
@@ -7,14 +9,15 @@ env/
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/
 *.egg-info/
 dist/
 build/
 *.egg
 
-# Application
-uploads/
-outputs/
+# Local scratch files
+.scratch/
+.vercel/
 
 # IDE
 .vscode/

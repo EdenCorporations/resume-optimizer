@@ -1,320 +1,102 @@
-<!DOCTYPE html>
-<html lang="en">
+{% extends "base.html" %}
+{% block title %}Resume Optimizer: edit your resume for one job at a time{% endblock %}
+{% block content %}
+<div id="start">
+  <div class="intro">
+    <h1>Edit your resume for one job at a time</h1>
+    <p>Add your resume and the job description, then go through the suggested edits word by word. Nothing changes until you accept it.</p>
+  </div>
 
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Resume Optimizer — AI-Powered Deep Research & Auto-Edit</title>
-    <meta name="description"
-        content="Upload your resume, get AI-powered analysis with live web research, ATS scoring, and intelligent auto-optimization.">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap"
-        rel="stylesheet">
-    <link rel="stylesheet" href="/static/css/style.css">
-</head>
-
-<body>
-    <!-- ============ BACKGROUND PARTICLES ============ -->
-    <div class="bg-particles" id="bgParticles"></div>
-
-    <!-- ============ HEADER ============ -->
-    <header class="header">
-        <div class="header-inner">
-            <div class="logo">
-                <span class="logo-icon">◆</span>
-                <span class="logo-text">ResumeOptimizer</span>
-            </div>
-            <div class="header-right">
-                <div class="header-credit">
-                    Ideated by <a href="https://www.linkedin.com/in/fredrickxavier" target="_blank" rel="noopener">Fredrick Xavier</a>
-                </div>
-                <a href="https://github.com/EdenCorporations/resume-optimizer" target="_blank" rel="noopener" class="header-github" title="View on GitHub">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-                        <path d="M12 0c-6.626 0-12 5.373-12 12 0 5.302 3.438 9.8 8.207 11.387.599.111.793-.261.793-.577v-2.234c-3.338.726-4.033-1.416-4.033-1.416-.546-1.387-1.333-1.756-1.333-1.756-1.089-.745.083-.729.083-.729 1.205.084 1.839 1.237 1.839 1.237 1.07 1.834 2.807 1.304 3.492.997.107-.775.418-1.305.762-1.604-2.665-.305-5.467-1.334-5.467-5.931 0-1.311.469-2.381 1.236-3.221-.124-.303-.535-1.524.117-3.176 0 0 1.008-.322 3.301 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.291-1.552 3.297-1.23 3.297-1.23.653 1.653.242 2.874.118 3.176.77.84 1.235 1.911 1.235 3.221 0 4.609-2.807 5.624-5.479 5.921.43.372.823 1.102.823 2.222v3.293c0 .319.192.694.801.576 4.765-1.589 8.199-6.086 8.199-11.386 0-6.627-5.373-12-12-12z"/>
-                    </svg>
-                </a>
-                <div class="header-badge">Powered by EdenCORP</div>
-            </div>
+  <form id="start-form" novalidate data-max-mb="{{ limits.max_upload_mb }}">
+    <div class="spread sheet">
+      <section class="leaf" aria-labelledby="resume-title">
+        <h2 id="resume-title">Your resume</h2>
+        <input type="file" id="file" accept=".docx,.pdf" class="sr-only" tabindex="-1" aria-hidden="true">
+        <div class="drop" id="drop">
+          <button type="button" class="btn" id="choose" aria-describedby="file-hint file-error">Choose a file</button>
+          <p class="small soft" id="file-hint">or drop it here. DOCX or PDF, up to {{ limits.max_upload_mb }} MB and {{ limits.max_pages }} pages.</p>
         </div>
-    </header>
+        <div id="file-ready" hidden>
+          <div class="file-line">
+            <strong id="file-name"></strong>
+            <button type="button" class="btn slim" id="file-remove">Remove</button>
+          </div>
+        </div>
+        <p class="error-text" id="file-error" hidden></p>
+        <div id="file-notes" class="small" hidden></div>
+        <p class="small soft" id="peek-label" hidden>This is the text a tracking system can read from your file.</p>
+        <div class="peek" id="peek" tabindex="0" role="region" aria-labelledby="peek-label" hidden></div>
+      </section>
 
-    <!-- ============ MAIN ============ -->
-    <main class="main-container">
-        <!-- ---- UPLOAD SECTION ---- -->
-        <section class="section upload-section" id="uploadSection">
-            <div class="section-header">
-                <h1 class="section-title">Optimize Your Resume with AI</h1>
-                <p class="section-subtitle">
-                    Deep web research • Gap analysis • ATS scoring • Auto-optimization — all while preserving your
-                    formatting.
-                </p>
-            </div>
+      <section class="leaf leaf-job" aria-labelledby="job-heading">
+        <h2 id="job-heading">The job</h2>
+        <div class="field">
+          <label for="job-title">Job title</label>
+          <input type="text" id="job-title" maxlength="150" autocomplete="off" aria-describedby="job-title-error" required>
+          <p class="error-text" id="job-title-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="company">Company <span class="soft">(optional)</span></label>
+          <input type="text" id="company" maxlength="120" autocomplete="off">
+        </div>
+        <div class="field grow">
+          <label for="job-description">Job description</label>
+          <textarea id="job-description" maxlength="{{ limits.max_jd_chars }}" aria-describedby="job-description-error" required></textarea>
+          <p class="error-text" id="job-description-error" hidden></p>
+        </div>
+      </section>
+    </div>
 
-            <form id="analyzeForm" class="upload-form" enctype="multipart/form-data">
-                <!-- File Drop Zone -->
-                <div class="drop-zone" id="dropZone">
-                    <div class="drop-zone-content">
-                        <div class="drop-icon">
-                            <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                                <polyline points="14 2 14 8 20 8"></polyline>
-                                <line x1="12" y1="18" x2="12" y2="12"></line>
-                                <line x1="9" y1="15" x2="12" y2="12"></line>
-                                <line x1="15" y1="15" x2="12" y2="12"></line>
-                            </svg>
-                        </div>
-                        <p class="drop-text">Drag & drop your <strong>.docx</strong> or <strong>.pdf</strong> resume here</p>
-                        <p class="drop-subtext">or click to browse</p>
-                        <input type="file" id="resumeInput" name="resume" accept=".docx,.pdf" hidden>
-                    </div>
-                    <div class="file-selected" id="fileSelected" style="display:none;">
-                        <span class="file-icon">📄</span>
-                        <span class="file-name" id="fileName"></span>
-                        <button type="button" class="file-remove" id="fileRemove">✕</button>
-                    </div>
-                </div>
+    <div class="launch">
+      <button type="submit" class="btn primary" id="submit">Check my resume</button>
+      <button type="button" class="btn" id="sample">Fill in a sample</button>
+      <p class="small soft" id="pool-line"></p>
+    </div>
+  </form>
 
-                <!-- Input Fields -->
-                <div class="form-grid">
-                    <div class="form-group">
-                        <label for="jobTitle" class="form-label">Job Title <span class="required">*</span></label>
-                        <input type="text" id="jobTitle" name="job_title" class="form-input"
-                            placeholder="e.g. Senior Backend Engineer" required>
-                    </div>
-                    <div class="form-group">
-                        <label for="companyName" class="form-label">Target Company <span
-                                class="optional">(optional)</span></label>
-                        <input type="text" id="companyName" name="company_name" class="form-input"
-                            placeholder="e.g. Google, Stripe, Notion">
-                    </div>
-                </div>
+  <div class="below">
+    <section aria-labelledby="privacy-title">
+      <h2 id="privacy-title">Where your text goes</h2>
+      <p>Your resume and the job description are sent to Groq, which runs the models. That may happen under a key someone else has donated. If Groq is unavailable, a backup model provider may be used.</p>
+      <p>The job title and company name are used for a web search. This site does not store your resume. Your past checks are kept in this browser only.</p>
+      <details id="own-key">
+        <summary>Use my own Groq key for this session</summary>
+        <div class="key-form">
+          <p class="small soft">The key stays in this tab's session storage. It is sent with each of your requests and is never saved on the server. Closing the tab forgets it.</p>
+          <div class="field">
+            <label for="session-key">Groq API key</label>
+            <input type="password" id="session-key" autocomplete="off" spellcheck="false" aria-describedby="session-key-state">
+          </div>
+          <div class="row">
+            <button type="button" class="btn slim" id="session-key-save">Use this key</button>
+            <button type="button" class="btn slim" id="session-key-clear" hidden>Forget key</button>
+          </div>
+          <p class="small" id="session-key-state"></p>
+        </div>
+      </details>
+    </section>
+    <section aria-labelledby="history-title">
+      <h2 id="history-title">Your past checks</h2>
+      <p class="soft" id="history-empty">Nothing yet. Checks you run are saved here, in this browser.</p>
+      <ul class="history" id="history" hidden></ul>
+      <div class="row"><button type="button" class="btn slim" id="history-clear" hidden>Clear all</button></div>
+    </section>
+  </div>
+</div>
 
-                <div class="form-group full-width">
-                    <label for="jobDescription" class="form-label">Job Description <span
-                            class="required">*</span></label>
-                    <textarea id="jobDescription" name="job_description" class="form-textarea"
-                        placeholder="Paste the full job description here..." rows="6" required></textarea>
-                </div>
-
-                <!-- Auto-Apply Toggle -->
-                <div class="toggle-row">
-                    <div class="toggle-info">
-                        <span class="toggle-label">Auto-Apply Changes</span>
-                        <span class="toggle-desc">Automatically edit your resume with AI suggestions</span>
-                    </div>
-                    <label class="toggle-switch">
-                        <input type="checkbox" id="autoApply" checked>
-                        <span class="toggle-slider"></span>
-                    </label>
-                </div>
-
-                <button type="submit" class="btn-primary" id="analyzeBtn">
-                    <span class="btn-text">Analyze & Optimize</span>
-                    <span class="btn-icon">→</span>
-                </button>
-            </form>
-        </section>
-
-        <!-- ---- LOADING SECTION ---- -->
-        <section class="section loading-section" id="loadingSection" style="display:none;">
-            <div class="loader-container">
-                <div class="loader-ring">
-                    <div class="loader-ring-inner"></div>
-                </div>
-                <h2 class="loader-title" id="loaderTitle">Analyzing Your Resume...</h2>
-                <div class="loader-steps">
-                    <div class="loader-step active" id="step1">
-                        <span class="step-dot"></span>
-                        <span class="step-text">Uploading document</span>
-                    </div>
-                    <div class="loader-step" id="step2">
-                        <span class="step-dot"></span>
-                        <span class="step-text">Researching job market & company</span>
-                    </div>
-                    <div class="loader-step" id="step3">
-                        <span class="step-dot"></span>
-                        <span class="step-text">Running AI gap analysis</span>
-                    </div>
-                    <div class="loader-step" id="step4">
-                        <span class="step-dot"></span>
-                        <span class="step-text">Scoring & generating suggestions</span>
-                    </div>
-                    <div class="loader-step" id="step5">
-                        <span class="step-dot"></span>
-                        <span class="step-text">Building optimized documents</span>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- ---- RESULTS SECTION ---- -->
-        <section class="section results-section" id="resultsSection" style="display:none;">
-            <!-- Process Notes (image-heavy warning, etc.) -->
-            <div class="process-notes" id="processNotesPanel" style="display:none;">
-                <div class="process-notes-inner">
-                    <span class="process-notes-icon">ℹ️</span>
-                    <div class="process-notes-text" id="processNotesText"></div>
-                </div>
-            </div>
-
-            <!-- Score Cards -->
-            <div class="results-header">
-                <h2 class="section-title">Analysis Results</h2>
-                <p class="section-subtitle" id="resultsSummary"></p>
-            </div>
-
-            <div class="scores-grid" id="scoresGrid">
-                <!-- ATS Score -->
-                <div class="score-card score-card-featured">
-                    <div class="score-ring" data-score="0" id="atsScoreRing">
-                        <svg viewBox="0 0 120 120">
-                            <circle class="score-ring-bg" cx="60" cy="60" r="52" />
-                            <circle class="score-ring-fill" cx="60" cy="60" r="52" stroke-dasharray="326.73"
-                                stroke-dashoffset="326.73" />
-                        </svg>
-                        <span class="score-value" id="atsScoreValue">0</span>
-                    </div>
-                    <span class="score-label">ATS Score</span>
-                </div>
-
-                <!-- Skills -->
-                <div class="score-card">
-                    <div class="score-ring" data-score="0" id="skillsScoreRing">
-                        <svg viewBox="0 0 120 120">
-                            <circle class="score-ring-bg" cx="60" cy="60" r="52" />
-                            <circle class="score-ring-fill" cx="60" cy="60" r="52" stroke-dasharray="326.73"
-                                stroke-dashoffset="326.73" />
-                        </svg>
-                        <span class="score-value" id="skillsScoreValue">0</span>
-                    </div>
-                    <span class="score-label">Skills</span>
-                </div>
-
-                <!-- Experience -->
-                <div class="score-card">
-                    <div class="score-ring" data-score="0" id="experienceScoreRing">
-                        <svg viewBox="0 0 120 120">
-                            <circle class="score-ring-bg" cx="60" cy="60" r="52" />
-                            <circle class="score-ring-fill" cx="60" cy="60" r="52" stroke-dasharray="326.73"
-                                stroke-dashoffset="326.73" />
-                        </svg>
-                        <span class="score-value" id="experienceScoreValue">0</span>
-                    </div>
-                    <span class="score-label">Experience</span>
-                </div>
-
-                <!-- Impact -->
-                <div class="score-card">
-                    <div class="score-ring" data-score="0" id="impactScoreRing">
-                        <svg viewBox="0 0 120 120">
-                            <circle class="score-ring-bg" cx="60" cy="60" r="52" />
-                            <circle class="score-ring-fill" cx="60" cy="60" r="52" stroke-dasharray="326.73"
-                                stroke-dashoffset="326.73" />
-                        </svg>
-                        <span class="score-value" id="impactScoreValue">0</span>
-                    </div>
-                    <span class="score-label">Impact</span>
-                </div>
-
-                <!-- Technical Match -->
-                <div class="score-card">
-                    <div class="score-ring" data-score="0" id="techMatchScoreRing">
-                        <svg viewBox="0 0 120 120">
-                            <circle class="score-ring-bg" cx="60" cy="60" r="52" />
-                            <circle class="score-ring-fill" cx="60" cy="60" r="52" stroke-dasharray="326.73"
-                                stroke-dashoffset="326.73" />
-                        </svg>
-                        <span class="score-value" id="techMatchScoreValue">0</span>
-                    </div>
-                    <span class="score-label">Technical Match</span>
-                </div>
-
-                <!-- Cultural Match -->
-                <div class="score-card">
-                    <div class="score-ring" data-score="0" id="culturalMatchScoreRing">
-                        <svg viewBox="0 0 120 120">
-                            <circle class="score-ring-bg" cx="60" cy="60" r="52" />
-                            <circle class="score-ring-fill" cx="60" cy="60" r="52" stroke-dasharray="326.73"
-                                stroke-dashoffset="326.73" />
-                        </svg>
-                        <span class="score-value" id="culturalMatchScoreValue">0</span>
-                    </div>
-                    <span class="score-label">Cultural Match</span>
-                </div>
-            </div>
-
-            <!-- ATS Warnings -->
-            <div class="results-panel" id="atsWarningsPanel" style="display:none;">
-                <h3 class="panel-title">
-                    <span class="panel-icon">⚠️</span> ATS Compatibility Warnings
-                </h3>
-                <ul class="warnings-list" id="atsWarningsList"></ul>
-            </div>
-
-            <!-- Gap Analysis -->
-            <div class="results-panel">
-                <h3 class="panel-title">
-                    <span class="panel-icon">🔍</span> Gap Analysis
-                </h3>
-                <div class="panel-content markdown-content" id="gapAnalysisContent"></div>
-            </div>
-
-            <!-- Suggestions -->
-            <div class="results-panel">
-                <h3 class="panel-title">
-                    <span class="panel-icon">✨</span> Optimization Suggestions
-                    <span class="badge" id="suggestionsCount"></span>
-                </h3>
-                <div class="suggestions-list" id="suggestionsList"></div>
-            </div>
-
-            <!-- Interview Questions -->
-            <div class="results-panel" id="interviewPanel" style="display:none;">
-                <h3 class="panel-title">
-                    <span class="panel-icon">🎤</span> Likely Interview Questions
-                </h3>
-                <ol class="interview-list" id="interviewList"></ol>
-            </div>
-
-            <!-- Cover Letter -->
-            <div class="results-panel" id="coverLetterPanel" style="display:none;">
-                <h3 class="panel-title">
-                    <span class="panel-icon">✉️</span> Generated Cover Letter
-                </h3>
-                <div class="panel-content cover-letter-content" id="coverLetterContent"></div>
-            </div>
-
-            <!-- Downloads -->
-            <div class="downloads-bar" id="downloadsBar" style="display:none;">
-                <h3 class="downloads-title">📥 Download Your Files</h3>
-                <div class="downloads-buttons" id="downloadsButtons"></div>
-            </div>
-
-            <!-- Start Over -->
-            <div class="restart-bar">
-                <button type="button" class="btn-secondary" id="restartBtn">← Analyze Another Resume</button>
-            </div>
-        </section>
-
-        <!-- ---- ERROR SECTION ---- -->
-        <section class="section error-section" id="errorSection" style="display:none;">
-            <div class="error-container">
-                <div class="error-icon">⚠️</div>
-                <h2 class="error-title">Something went wrong</h2>
-                <p class="error-message" id="errorMessage"></p>
-                <button type="button" class="btn-secondary" id="errorRetryBtn">← Try Again</button>
-            </div>
-        </section>
-    </main>
-
-    <!-- ============ FOOTER ============ -->
-    <footer class="footer">
-        <p>Built with Llama-4 Maverick • Deep Research via Brave, Firecrawl & DuckDuckGo • EdenCORP ©</p>
-    </footer>
-
-    <script src="/static/js/app.js"></script>
-</body>
-
-</html>
+<div id="review" hidden>
+  <div class="review-head">
+    <div>
+      <h1 id="review-title" tabindex="-1"></h1>
+      <p class="soft" id="review-sub"></p>
+    </div>
+    <button type="button" class="btn" id="restart">Check another</button>
+  </div>
+  <ol class="stages" id="stages" aria-label="Analysis stages"></ol>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Results"></div>
+  <div id="panels"></div>
+</div>
+<script type="application/json" id="tones">{{ tones|tojson }}</script>
+<noscript><p class="notice">This tool needs JavaScript to run.</p></noscript>
+{% endblock %}
+{% block scripts %}<script type="module" src="/static/js/main.js"></script>{% endblock %}
