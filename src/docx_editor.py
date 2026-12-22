@@ -6,6 +6,7 @@ boxes, headers and footers can be read and edited too.
 
 from __future__ import annotations
 
+import copy
 import io
 
 from docx import Document
@@ -17,6 +18,8 @@ _XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 _P, _T, _TAB, _BR, _CR = (qn(f"w:{name}") for name in ("p", "t", "tab", "br", "cr"))
 _HYPHEN = qn("w:noBreakHyphen")
 _FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+_TBL, _TR, _TC, _BOX = (qn(f"w:{name}") for name in ("tbl", "tr", "tc", "txbxContent"))
+_HDR, _FTR = qn("w:hdr"), qn("w:ftr")
 _FIXED = {_TAB: "\t", _BR: "\n", _CR: "\n", _HYPHEN: "-"}
 
 
@@ -58,7 +61,29 @@ class DocxEditor:
                 pieces.append((None, _FIXED[element.tag]))
         return pieces
 
-    def extract_text(self) -> str:
+    @staticmethod
+    def _place(paragraph) -> dict:
+        """Where a paragraph sits: the body, a header, a footer, a text box or a table cell."""
+        above = list(paragraph.iterancestors())
+        tags = [element.tag for element in above]
+        path = paragraph.getroottree().getpath
+        if _BOX in tags:
+            return {"place": "box", "box": path(above[tags.index(_BOX)])}
+        if _HDR in tags or _FTR in tags:
+            return {"place": "header" if _HDR in tags else "footer"}
+        tables = [number for number, tag in enumerate(tags) if tag == _TBL]
+        if not tables:
+            return {"place": "body"}
+        outer = tables[-1]
+        row = next(number for number in range(outer - 1, -1, -1) if tags[number] == _TR)
+        cell = next(number for number in range(row - 1, -1, -1) if tags[number] == _TC)
+        return {
+            "place": "table", "table": path(above[outer]),
+            "row": above[outer].index(above[row]), "cell": above[row].index(above[cell]),
+        }
+
+    def read_lines(self) -> list[dict]:
+        """Each line of text in reading order, with the place it was found."""
         lines = []
         for paragraph in self._paragraphs():
             # Word stores text boxes twice. The fallback copy is only for old readers.
@@ -68,8 +93,13 @@ class DocxEditor:
             if text:
                 bullet = paragraph.pPr is not None and paragraph.pPr.numPr is not None
                 style = (paragraph.style or "").lower() if hasattr(paragraph, "style") else ""
-                lines.append(f"\u2022 {text}" if bullet or "bullet" in style else text)
-        return "\n".join(lines)
+                place = self._place(paragraph)
+                marked = f"\u2022 {text}" if bullet or "bullet" in style else text
+                lines.extend({"text": piece, **place} for piece in marked.split("\n") if piece.strip())
+        return lines
+
+    def extract_text(self) -> str:
+        return "\n".join(line["text"] for line in self.read_lines())
 
     @property
     def has_tables(self) -> bool:
@@ -106,6 +136,39 @@ class DocxEditor:
                 self._rewrite(pieces, text, span, replacement)
                 applied = True
         return applied, "" if applied else "This text was not found in the document."
+
+    def insert_after(self, anchor: str, text: str) -> tuple[bool, str]:
+        """Add a new line after ``anchor``, looking the same as it does."""
+        anchor = anchor.lstrip("\u2022 ").strip()
+        text = " ".join(text.lstrip("\u2022 ").split())
+        for paragraph in list(self._paragraphs()):
+            if next(paragraph.iterancestors(_FALLBACK), None) is not None:
+                continue
+            pieces = self._pieces(paragraph)
+            if not find_span("".join(piece for _, piece in pieces), anchor):
+                continue
+            # The longest run carries the line's ordinary look, not one bold word's.
+            model = max((element for element, _ in pieces if element is not None), key=lambda element: len(element.text or ""))
+            run = copy.deepcopy(model.getparent())
+            for child in list(run):
+                if child.tag != qn("w:rPr"):
+                    run.remove(child)
+            fresh = copy.deepcopy(paragraph)
+            for name in list(fresh.attrib):
+                del fresh.attrib[name]  # paragraph ids must stay unique
+            for child in list(fresh):
+                if child.tag != qn("w:pPr"):
+                    fresh.remove(child)
+                else:
+                    for section in child.findall(qn("w:sectPr")):
+                        child.remove(section)
+            fresh.append(run)
+            piece = run.makeelement(_T, {_XML_SPACE: "preserve"})
+            piece.text = text
+            run.append(piece)
+            paragraph.addnext(fresh)
+            return True, ""
+        return False, "The line to put this after was not found in the document."
 
     @staticmethod
     def _rewrite(pieces, text: str, span: tuple[int, int], replacement: str) -> None:

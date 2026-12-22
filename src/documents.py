@@ -11,6 +11,7 @@ from typing import Callable, Sequence
 import pymupdf
 
 from config import Settings
+from src import ats, exports, placeholders, reading
 from src.docx_editor import DocxEditor
 from src.llm import LLMError
 from src.pdf_editor import PdfEditor
@@ -30,6 +31,14 @@ class DocumentError(ValueError):
     """The upload cannot be used. The message is safe to show."""
 
 
+class BlanksLeft(ValueError):
+    """The finished resume still has a gap such as "X%" in it."""
+
+    def __init__(self, blanks: list[dict]):
+        super().__init__("blanks left")
+        self.blanks = blanks
+
+
 @dataclass
 class Parsed:
     text: str
@@ -38,6 +47,14 @@ class Parsed:
     editable: bool
     notes: list[str] = field(default_factory=list)
     layout: dict = field(default_factory=dict)
+
+    @property
+    def kinds(self) -> list[str]:
+        return exports.line_kinds(self.text)
+
+    @property
+    def early(self) -> bool:
+        return ats.looks_early(self.text)
 
 
 def sniff(data: bytes, filename: str) -> str:
@@ -156,12 +173,31 @@ def _transcribe(images: list[bytes], read_images) -> str:
     raise DocumentError("No readable text was found in this file. Upload a version with selectable text.")
 
 
+def read_as_parser(data: bytes, filename: str, settings: Settings) -> dict:
+    """The original beside what our parser gets out of it. Uses no model."""
+    if len(data) > settings.max_upload_bytes:
+        raise DocumentError(f"This file is larger than {settings.max_upload_bytes // (1024 * 1024)} MB.")
+    kind = sniff(data, filename)
+    return reading.read(_open_pdf(data, settings) if kind == "pdf" else _open_docx(data))
+
+
 def apply_edits(data: bytes, filename: str, edits: list[dict], settings: Settings) -> tuple[bytes, str, list[dict]]:
-    """Apply accepted edits to the original file. Returns bytes, type and results."""
+    """Apply accepted edits to the original file. Returns bytes, type and results.
+
+    Raises ``BlanksLeft`` if the finished file would still contain a placeholder.
+    """
     kind = sniff(data, filename)
     editor = _open_pdf(data, settings) if kind == "pdf" else _open_docx(data)
     results = []
-    for edit in edits:
-        applied, reason = editor.replace(edit["original"], edit["replacement"])
+    # New lines go in first, while the line they follow still has its own words.
+    # Reversed, so that several lines after one anchor keep their order.
+    for edit in reversed([edit for edit in edits if edit.get("insert")]):
+        applied, reason = editor.insert_after(edit["original"], edit["replacement"])
         results.append({"id": edit["id"], "applied": applied, "reason": reason})
+    for edit in edits:
+        if not edit.get("insert"):
+            applied, reason = editor.replace(edit["original"], edit["replacement"])
+            results.append({"id": edit["id"], "applied": applied, "reason": reason})
+    if blanks := placeholders.find(editor.extract_text()):
+        raise BlanksLeft(blanks)
     return editor.save(), kind, results

@@ -1,102 +1,92 @@
 {% extends "base.html" %}
-{% block title %}Resume Optimizer: edit your resume for one job at a time{% endblock %}
+{% block title %}Resume Optimizer: pencilled suggestions for one job at a time{% endblock %}
 {% block content %}
-<div id="start">
-  <div class="intro">
-    <h1>Edit your resume for one job at a time</h1>
-    <p>Add your resume and the job description, then go through the suggested edits word by word. Nothing changes until you accept it.</p>
-  </div>
+<div id="v-cover">
+  <div class="cover on-red">
+    <div class="cover-words">
+      <h1>We write in pencil. You hold the pen.</h1>
+      <p class="pitch">Get your resume back with suggestions pencilled in for one job. Ink the ones you like and rub out the rest.</p>
+      <ul class="keeps">
+        <li>Pencil never goes into your file. Only ink does.</li>
+        <li>We don’t pencil in skills, numbers or duties you didn’t write.</li>
+        <li>Your resume goes to Groq, which runs the language model{% if donations %}, sometimes under a key someone has lent{% endif %}. If Groq is down, a backup provider may be used. The job title and company are used for a web search. This site does not store your resume.</li>
+      </ul>
+    </div>
 
-  <form id="start-form" novalidate data-max-mb="{{ limits.max_upload_mb }}">
-    <div class="spread sheet">
-      <section class="leaf" aria-labelledby="resume-title">
-        <h2 id="resume-title">Your resume</h2>
-        <input type="file" id="file" accept=".docx,.pdf" class="sr-only" tabindex="-1" aria-hidden="true">
-        <div class="drop" id="drop">
-          <button type="button" class="btn" id="choose" aria-describedby="file-hint file-error">Choose a file</button>
-          <p class="small soft" id="file-hint">or drop it here. DOCX or PDF, up to {{ limits.max_upload_mb }} MB and {{ limits.max_pages }} pages.</p>
-        </div>
-        <div id="file-ready" hidden>
-          <div class="file-line">
-            <strong id="file-name"></strong>
-            <button type="button" class="btn slim" id="file-remove">Remove</button>
-          </div>
-        </div>
-        <p class="error-text" id="file-error" hidden></p>
-        <div id="file-notes" class="small" hidden></div>
-        <p class="small soft" id="peek-label" hidden>This is the text a tracking system can read from your file.</p>
-        <div class="peek" id="peek" tabindex="0" role="region" aria-labelledby="peek-label" hidden></div>
-      </section>
+    <div class="plate">
+      <form id="start-form" novalidate data-max-mb="{{ limits.max_upload_mb }}">
+        <h2 id="label-title">Fill in the label</h2>
+        <div id="shared-limit" hidden></div>
 
-      <section class="leaf leaf-job" aria-labelledby="job-heading">
-        <h2 id="job-heading">The job</h2>
-        <div class="field">
+        <div class="fl">
           <label for="job-title">Job title</label>
-          <input type="text" id="job-title" maxlength="150" autocomplete="off" aria-describedby="job-title-error" required>
-          <p class="error-text" id="job-title-error" hidden></p>
+          <input type="text" id="job-title" name="job_title" maxlength="150" autocomplete="off" aria-describedby="{% if prefill %}prefill-note {% endif %}job-title-error" value="{{ prefill }}">
+          {% if prefill %}<p class="hint" id="prefill-note">This title came from the link you followed. Check it before you start.</p>{% endif %}
+          <p class="err" id="job-title-error" hidden></p>
         </div>
-        <div class="field">
-          <label for="company">Company <span class="soft">(optional)</span></label>
-          <input type="text" id="company" maxlength="120" autocomplete="off">
-        </div>
-        <div class="field grow">
+        <div class="fl">
           <label for="job-description">Job description</label>
-          <textarea id="job-description" maxlength="{{ limits.max_jd_chars }}" aria-describedby="job-description-error" required></textarea>
-          <p class="error-text" id="job-description-error" hidden></p>
+          <textarea id="job-description" name="job_description" maxlength="{{ limits.max_jd_chars }}" aria-describedby="job-description-error"></textarea>
+          <p class="err" id="job-description-error" hidden></p>
         </div>
-      </section>
-    </div>
-
-    <div class="launch">
-      <button type="submit" class="btn primary" id="submit">Check my resume</button>
-      <button type="button" class="btn" id="sample">Fill in a sample</button>
-      <p class="small soft" id="pool-line"></p>
-    </div>
-  </form>
-
-  <div class="below">
-    <section aria-labelledby="privacy-title">
-      <h2 id="privacy-title">Where your text goes</h2>
-      <p>Your resume and the job description are sent to Groq, which runs the models. That may happen under a key someone else has donated. If Groq is unavailable, a backup model provider may be used.</p>
-      <p>The job title and company name are used for a web search. This site does not store your resume. Your past checks are kept in this browser only.</p>
-      <details id="own-key">
-        <summary>Use my own Groq key for this session</summary>
-        <div class="key-form">
-          <p class="small soft">The key stays in this tab's session storage. It is sent with each of your requests and is never saved on the server. Closing the tab forgets it.</p>
-          <div class="field">
-            <label for="session-key">Groq API key</label>
-            <input type="password" id="session-key" autocomplete="off" spellcheck="false" aria-describedby="session-key-state">
-          </div>
-          <div class="row">
-            <button type="button" class="btn slim" id="session-key-save">Use this key</button>
-            <button type="button" class="btn slim" id="session-key-clear" hidden>Forget key</button>
-          </div>
-          <p class="small" id="session-key-state"></p>
+        <div class="fl">
+          <label for="company">Company <span class="soft">(optional)</span></label>
+          <input type="text" id="company" name="company" maxlength="120" autocomplete="off">
         </div>
-      </details>
-    </section>
-    <section aria-labelledby="history-title">
-      <h2 id="history-title">Your past checks</h2>
-      <p class="soft" id="history-empty">Nothing yet. Checks you run are saved here, in this browser.</p>
-      <ul class="history" id="history" hidden></ul>
-      <div class="row"><button type="button" class="btn slim" id="history-clear" hidden>Clear all</button></div>
-    </section>
+        <div id="more-jobs"></div>
+        <button type="button" class="link" id="add-job">Compare with another job</button>
+
+        <div class="fl">
+          <span class="lb" id="resume-label">Resume</span>
+          <input type="file" id="file" accept=".docx,.pdf" class="sr-only" tabindex="-1" aria-hidden="true">
+          <div class="drop" id="drop">
+            <button type="button" class="btn" id="choose" aria-describedby="file-name file-error">Choose a file</button>
+            <span id="file-name">or drop it here. DOCX or PDF, up to {{ limits.max_upload_mb }}&nbsp;MB and {{ limits.max_pages }} pages.</span>
+          </div>
+          <p class="err" id="file-error" hidden></p>
+          <div id="file-notes" hidden></div>
+        </div>
+
+        <label class="agree" for="student">
+          <input type="checkbox" id="student" aria-describedby="student-hint">
+          <span>I’m a student or early in my career<span class="hint" id="student-hint">Projects, coursework and internships count as experience, and one short page is fine.</span></span>
+        </label>
+
+        <div class="go">
+          <button type="submit" class="btn pen" id="submit">Open the book</button>
+          <button type="button" class="link" id="sample">Fill in a sample</button>
+        </div>
+        <p class="hint"><a href="/keys#own-key">Use your own key</a> if the shared limit is reached.</p>
+      </form>
+    </div>
+  </div>
+
+  <div class="squared shelf" id="shelf" hidden>
+    <div class="leaves">
+      <section id="resume-last" hidden></section>
+      <section id="saved" hidden></section>
+      <section id="past" hidden></section>
+    </div>
   </div>
 </div>
 
-<div id="review" hidden>
-  <div class="review-head">
+<div id="v-compare" class="squared" hidden></div>
+
+<div id="v-book" hidden>
+  <div class="book-head">
     <div>
-      <h1 id="review-title" tabindex="-1"></h1>
-      <p class="soft" id="review-sub"></p>
+      <h1 id="book-title" tabindex="-1"></h1>
+      <p id="book-sub"></p>
     </div>
-    <button type="button" class="btn" id="restart">Check another</button>
+    <nav id="pages" aria-label="Pages of this book"></nav>
   </div>
-  <ol class="stages" id="stages" aria-label="Analysis stages"></ol>
-  <div class="tabs" id="tabs" role="tablist" aria-label="Results"></div>
-  <div id="panels"></div>
+  <div class="case" id="case"></div>
+  <div id="report" class="report" aria-live="polite" hidden></div>
+  <div class="squared" id="page"></div>
 </div>
-<script type="application/json" id="tones">{{ tones|tojson }}</script>
-<noscript><p class="notice">This tool needs JavaScript to run.</p></noscript>
+
+<div id="lid" aria-hidden="true" hidden><p id="lid-title"></p></div>
+<script type="application/json" id="data">{{ data|tojson }}</script>
+<noscript><p class="noscript">This tool needs JavaScript to run.</p></noscript>
 {% endblock %}
 {% block scripts %}<script type="module" src="/static/js/main.js"></script>{% endblock %}

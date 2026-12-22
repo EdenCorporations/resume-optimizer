@@ -39,7 +39,7 @@ def test_rotation_is_even_across_donated_and_owner_keys(llm, network, store, vau
 def test_rotation_counter_is_shared_between_instances(settings, store, vault, http, network, clock):
     add(store, vault, "a")
     first, second = (
-        LLMClient(settings, KeyPool(store, vault, OWNER, clock), http, clock=clock, sleep=clock.advance) for _ in range(2)
+        LLMClient(settings, KeyPool(store, vault, OWNER, clock, use_donated=True), http, clock=clock, sleep=clock.advance) for _ in range(2)
     )
     ask(first)
     ask(second)
@@ -169,7 +169,7 @@ def test_decommissioned_model_is_dropped_for_everyone(pool, llm, network, store,
 
 def test_missing_model_needs_the_owner_or_two_donors(store, vault, clock, network, http, settings):
     add(store, vault, "a", "b")
-    pool = KeyPool(store, vault, "", clock)
+    pool = KeyPool(store, vault, "", clock, use_donated=True)
     llm = LLMClient(settings, pool, http, clock=clock, sleep=clock.advance)
     network.fail(404, key=groq_key("a"), model=BIG, code="model_not_found")
     for _ in range(4):
@@ -244,7 +244,7 @@ def test_health_is_aggregate_only(pool, store, vault):
 
 
 def test_empty_pool(store, vault, clock, settings, http):
-    pool = KeyPool(store, vault, "", clock)
+    pool = KeyPool(store, vault, "", clock, use_donated=True)
     assert pool.health(models.groq_text_models())["status"] == "empty"
     with pytest.raises(LLMUnavailable, match="your own key"):
         ask(LLMClient(settings, pool, http, clock=clock, sleep=clock.advance))

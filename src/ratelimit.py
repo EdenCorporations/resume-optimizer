@@ -15,7 +15,8 @@ LIMITS = {
     "donate": (5, 3600),
     "remove": (10, 3600),
     "parse": (20, 600),
-    "analyze": (60, 600),   # one full analysis makes five stage calls
+    "reading": (30, 600),
+    "analyze": (90, 600),   # one full analysis makes five stage calls, and one stronger line two
     "generate": (40, 600),
     "health": (120, 600),
 }

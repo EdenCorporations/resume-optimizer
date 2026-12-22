@@ -40,6 +40,7 @@ class Donations:
         owner_key: str = "",
         max_keys: int = 500,
         blocked_reason: str = "",
+        enabled: bool = True,
     ):
         self._store = store
         self._vault = vault
@@ -47,8 +48,11 @@ class Donations:
         self._owner_key = owner_key
         self._max_keys = max_keys
         self.blocked_reason = blocked_reason
+        self._enabled = enabled
 
     def donate(self, api_key: str, consent: bool) -> dict:
+        if not self._enabled:
+            raise DonationError("donations_disabled", self.blocked_reason + " You can use your own key for this session.", 403)
         if self.blocked_reason:
             raise DonationError("donations_disabled", "Donations are switched off. " + self.blocked_reason, 503)
         if consent is not True:

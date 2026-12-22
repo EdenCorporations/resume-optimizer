@@ -1,4 +1,7 @@
-"""Round-robin pool of Groq keys: donated keys plus the owner's own key.
+"""Round-robin pool of Groq keys: the owner's key, plus donated keys if enabled.
+
+With ``use_donated`` off, stored keys are never decrypted, counted or used. They stay in the
+store only so that their donors can still remove them.
 
 All shared state lives in the store, so every serverless instance sees the same
 rotation counter, cooldowns, quarantines and dropped models.
@@ -61,9 +64,11 @@ class KeyPool:
         vault: Vault,
         owner_key: str = "",
         clock: Callable[[], float] = time.time,
+        use_donated: bool = False,
     ):
         self._store = store
         self._vault = vault
+        self._use_donated = use_donated
         self._owner_key = owner_key
         self._owner_id = owner_id(owner_key) if owner_key else ""
         self._clock = clock
@@ -92,7 +97,7 @@ class KeyPool:
         ])
         live_models = [model for model, flag in zip(models, dropped) if not flag]
         blocked = set(quarantined or [])
-        ids = sorted(set(stored or []) - blocked)
+        ids = sorted(set(stored or []) - blocked) if self._use_donated else []
         if self._owner_id and self._owner_id not in blocked:
             ids.append(self._owner_id)
         if not ids or not live_models:
@@ -183,6 +188,7 @@ class KeyPool:
             ["MGET", *[_drop_key(model) for model in models]],
         ])
         blocked = set(quarantined or [])
+        stored = stored if self._use_donated else []
         ids = [key_id for key_id in stored or [] if key_id not in blocked]
         if self._owner_id and self._owner_id not in blocked:
             ids.append(self._owner_id)

@@ -64,7 +64,7 @@ def test_gaps_stage_drops_strengths_without_evidence(client, body):
 
 def test_suggestions_must_come_from_the_resume(client, body, resume_text):
     result = post(client, "suggestions", body).get_json()
-    assert len(result["suggestions"]) == 5 and result["dropped"] == 2
+    assert len(result["suggestions"]) == 7 and len(result["rejected"]) == 5
     for row in result["suggestions"]:
         assert row["original"] in resume_text
         assert "Snowflake" not in row["replacement"] and "120" not in row["replacement"]
@@ -117,8 +117,8 @@ def test_session_key_header(client, network, body):
 
 
 def test_analysis_is_rate_limited(client, body):
-    codes = [post(client, "ats", body).status_code for _ in range(61)]
-    assert codes.count(200) == 60 and codes[-1] == 429
+    codes = [post(client, "ats", body).status_code for _ in range(91)]
+    assert codes.count(200) == 90 and codes[-1] == 429
 
 
 def test_resume_text_is_never_logged(client, network, body, caplog, monkeypatch):
@@ -170,7 +170,7 @@ def test_research_failure_is_empty_not_an_error(client, monkeypatch):
 
 # -- honesty checks --------------------------------------------------------
 
-LINE = "Helped with reports for 42 stores using Excel."
+LINE = "Made reports for 42 stores using Excel."
 
 
 @pytest.mark.parametrize("replacement,problem", [

@@ -39,9 +39,12 @@ class LLMError(RuntimeError):
 class LLMBusy(LLMError):
     code = "busy"
 
-    def __init__(self, retry_after: float | None):
+    def __init__(self, retry_after: float | None, own_key: bool = False):
         self.retry_after = max(1, int(retry_after + 0.999)) if retry_after else 30
-        super().__init__("Every available key is at its rate limit right now.")
+        super().__init__(
+            "Your key has reached its Groq limit for now." if own_key
+            else "The shared Groq limit is reached for now. You can wait, or use your own key."
+        )
 
 
 class LLMUnavailable(LLMError):
@@ -286,7 +289,7 @@ class LLMClient:
             too_long = too_long or outcome == "too_long"
             limited = limited or outcome == "limited"
             if session_key and getattr(pool, "rejected", False):
-                raise SessionKeyRejected("Groq rejected your key. Check it, or clear it to use the shared pool.")
+                raise SessionKeyRejected("Groq rejected your key. Check it, or clear it to go back to the shared key.")
 
         if use_gateway and not session_key and settings.gateway_api_key:
             for model in models.gateway_text_models():
@@ -305,7 +308,7 @@ class LLMClient:
         if too_long:
             raise LLMTooLong("This resume and job description are too long for the available rate limits. Try a shorter job description.")
         if wait and (limited or attempts == 0):
-            raise LLMBusy(wait)
+            raise LLMBusy(wait, bool(session_key))
         if attempts == 0:
             raise LLMUnavailable("No Groq key is available right now. You can use your own key for this session.")
         raise LLMUnavailable("The model did not return a usable answer.")

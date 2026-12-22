@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import secrets
+import unicodedata
 from dataclasses import dataclass
 from functools import wraps
 from typing import Callable
@@ -20,8 +21,8 @@ from flask import Flask, current_app, jsonify, render_template, request, send_fi
 from werkzeug.exceptions import HTTPException
 
 from config import Settings
-from src import ats, documents, exports, models, research, stages
-from src.documents import MIME, DocumentError
+from src import ats, compare, documents, exports, models, placeholders, research, stages
+from src.documents import MIME, BlanksLeft, DocumentError
 from src.donations import KEY_FORMAT, DonationError, Donations
 from src.keypool import KeyPool
 from src.llm import LLMBusy, LLMClient, LLMError, SessionKeyRejected
@@ -87,11 +88,12 @@ def build_services(settings: Settings, store: Store | None = None, http: httpx.C
     # Without a configured secret, donations are off in production and this random
     # one only serves local runs and the hashing of rate-limit identifiers.
     vault = Vault(settings.key_encryption_secret or settings.redis_token or secrets.token_hex(32))
-    pool = KeyPool(store, vault, settings.groq_api_key)
+    pool = KeyPool(store, vault, settings.groq_api_key, use_donated=settings.donations_enabled)
     llm = LLMClient(settings, pool, http)
     donations = Donations(
         store, vault, llm.check_key, settings.groq_api_key,
         settings.max_donated_keys, settings.donations_blocked_reason,
+        enabled=settings.donations_enabled,
     )
     return Services(settings, vault, pool, llm, donations, RateLimiter(store), http)
 
@@ -154,7 +156,40 @@ def _application(body: dict) -> dict:
         "resume": resume,
         "job_title": _text(body, "job_title", "Job title", 150),
         "job_description": _text(body, "job_description", "Job description", settings.max_jd_chars),
+        "student": body.get("student") is True,
     }
+
+
+def _not_known(body: dict) -> list[str]:
+    """Terms the person said are not true of them."""
+    raw = body.get("not_known")
+    return [" ".join(term.split())[:60] for term in raw[:30] if isinstance(term, str) and term.strip()] if isinstance(raw, list) else []
+
+
+def _resume_line(body: dict, resume: str) -> str:
+    line = _text(body, "line", "The line", 1000)
+    if line not in resume:
+        raise ApiError("That line is not in the resume.", "unknown_line")
+    return line
+
+
+def prefilled_title(raw: str) -> str:
+    """A job title handed over in a link. Anyone can write such a link, so this is
+    untrusted: one line of plain text, no hidden characters, no web addresses.
+    Jinja escapes it on the page, and nothing is submitted until the visitor does so.
+    """
+    text = "".join(" " if unicodedata.category(char)[0] in "CZ" else char for char in raw[:1000])
+    text = " ".join(text.split())
+    if re.search(r"://|www\.|[<>{}\\]", text, re.I):
+        return ""
+    return text[:120].strip()
+
+
+def _complete(text: str) -> str:
+    """Refuse text that still has a blank such as "X%" in it."""
+    if blanks := placeholders.find(text):
+        raise BlanksLeft(blanks)
+    return text
 
 
 def _session_key() -> str | None:
@@ -212,8 +247,8 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
 
     # -- errors --
 
-    def failure(message: str, code: str, status: int, retry_after: int | None = None):
-        response = jsonify({"error": {"code": code, "message": message, "retry_after": retry_after}})
+    def failure(message: str, code: str, status: int, retry_after: int | None = None, **details):
+        response = jsonify({"error": {"code": code, "message": message, "retry_after": retry_after, **details}})
         response.status_code = status
         if retry_after:
             response.headers["Retry-After"] = str(retry_after)
@@ -226,6 +261,13 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
     @app.errorhandler(DocumentError)
     def on_document_error(error: DocumentError):
         return failure(str(error), "bad_document", 422)
+
+    @app.errorhandler(BlanksLeft)
+    def on_blanks(error: BlanksLeft):
+        shown = ", ".join(f"\u201c{blank['text']}\u201d" for blank in error.blanks[:3])
+        return failure(
+            f"Fill in or remove {shown} before you download.", "blanks_left", 422, blanks=error.blanks[:20],
+        )
 
     @app.errorhandler(DonationError)
     def on_donation_error(error: DonationError):
@@ -267,12 +309,16 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
             "max_pages": settings.max_pages,
             "max_jd_chars": settings.max_jd_chars,
         }
-        return render_template("index.html", limits=limits, tones=list(stages.TONES))
+        return render_template(
+            "index.html", limits=limits, donations=settings.donations_enabled,
+            prefill=prefilled_title(request.args.get("job_title", "")),
+            data={"tones": list(stages.TONES), "blanks": placeholders.PATTERNS, "max_jobs": compare.MAX_JOBS},
+        )
 
     @app.get("/keys")
     def keys():
         return render_template(
-            "keys.html",
+            "keys.html", page="keys", donations=settings.donations_enabled,
             blocked_reason=settings.donations_blocked_reason,
             temporary=not settings.production and not settings.redis_configured,
         )
@@ -291,7 +337,33 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         return jsonify({
             "text": parsed.text, "file_type": parsed.file_type, "pages": parsed.pages,
             "editable": parsed.editable, "notes": parsed.notes, "layout": parsed.layout,
+            "kinds": parsed.kinds, "looks_early": parsed.early,
         })
+
+    @app.post("/api/reading")
+    @limited("reading")
+    def read_as_parser():
+        """The original beside our parser's reading of it. Uses no model."""
+        data, filename = _upload()
+        return jsonify(documents.read_as_parser(data, filename, settings))
+
+    @app.post("/api/compare")
+    @limited("analyze")
+    def compare_jobs():
+        """Keyword coverage of one resume against up to three jobs. Uses no model."""
+        body = _json_body()
+        resume = _text(body, "resume_text", "Resume text", settings.max_resume_chars)
+        raw = body.get("jobs")
+        if not isinstance(raw, list) or not 1 <= len(raw) <= compare.MAX_JOBS or not all(isinstance(job, dict) for job in raw):
+            raise ApiError(f"Compare between 1 and {compare.MAX_JOBS} jobs.")
+        return jsonify(compare.run(resume, [
+            {
+                "job_title": _text(job, "job_title", f"Job title {number}", 150),
+                "company": _text(job, "company", f"Company {number}", 120, required=False),
+                "job_description": _text(job, "job_description", f"Job description {number}", settings.max_jd_chars),
+            }
+            for number, job in enumerate(raw, 1)
+        ]))
 
     @app.post("/api/stage/ats")
     @limited("analyze")
@@ -299,7 +371,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         body = _json_body()
         inputs = _application(body)
         layout, pages = _layout(body)
-        return jsonify(ats.run(inputs["resume"], inputs["job_description"], layout, pages))
+        return jsonify(ats.run(inputs["resume"], inputs["job_description"], layout, pages, inputs["student"]))
 
     @app.post("/api/stage/research")
     @limited("analyze")
@@ -326,6 +398,30 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
     def stage_suggestions():
         return jsonify(stages.suggestions(services().llm, **_application(_json_body()), session_key=_session_key()))
 
+    @app.post("/api/stage/questions")
+    @limited("analyze")
+    def stage_questions():
+        """Ask one to three short questions about one line."""
+        body = _json_body()
+        inputs = _application(body)
+        return jsonify(stages.strengthen_questions(
+            services().llm, **inputs, line=_resume_line(body, inputs["resume"]), session_key=_session_key(),
+        ))
+
+    @app.post("/api/stage/strengthen")
+    @limited("analyze")
+    def stage_strengthen():
+        """Rewrite one line from the resume and the person's own answers."""
+        body = _json_body()
+        inputs = _application(body)
+        raw = body.get("answers")
+        answers = [str(answer)[:400] for answer in raw[:3] if isinstance(answer, str)] if isinstance(raw, list) else []
+        if not stages.usable_answers(answers):
+            raise ApiError("Answer at least one question with something you are sure of.", "no_answers")
+        return jsonify(stages.strengthen(
+            services().llm, **inputs, line=_resume_line(body, inputs["resume"]), answers=answers, session_key=_session_key(),
+        ))
+
     @app.post("/api/stage/cover-letter")
     @limited("analyze")
     def stage_cover_letter():
@@ -339,13 +435,17 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         ] if isinstance(body.get("research"), list) else []
         return jsonify(stages.cover_letter(
             services().llm, **_application(body), tone=tone, research=findings,
-            company=_text(body, "company", "Company", 120, required=False), session_key=_session_key(),
+            company=_text(body, "company", "Company", 120, required=False),
+            not_known=_not_known(body), session_key=_session_key(),
         ))
 
     @app.post("/api/stage/interview")
     @limited("analyze")
     def stage_interview():
-        return jsonify(stages.interview(services().llm, **_application(_json_body()), session_key=_session_key()))
+        body = _json_body()
+        return jsonify(stages.interview(
+            services().llm, **_application(body), not_known=_not_known(body), session_key=_session_key(),
+        ))
 
     # -- documents --
 
@@ -357,10 +457,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
         try:
             raw = json.loads(request.form.get("edits", ""))
             edits = [
-                {"id": str(e["id"])[:20], "original": str(e["original"]), "replacement": str(e["replacement"])}
+                {"id": str(e["id"])[:20], "original": str(e["original"]), "replacement": str(e["replacement"]), "insert": e.get("insert") is True}
                 for e in raw
             ]
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise ApiError("The list of accepted edits is not valid.") from None
         if not edits:
             raise ApiError("Accept at least one edit first.", "no_edits")
@@ -382,10 +482,10 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
             raise ApiError("Choose DOCX or PDF.")
         title = _text(body, "job_title", "Job title", 150, required=False)
         if target == "resume":
-            blocks = exports.resume_blocks(_text(body, "text", "Resume text", settings.max_resume_chars))
-            name = "resume-plain"
+            text = _complete(_text(body, "text", "Resume text", settings.max_resume_chars))
+            blocks, name = exports.resume_blocks(text), "resume-plain"
         elif target == "cover-letter":
-            blocks, name = exports.letter_blocks(_text(body, "text", "Cover letter", 12_000)), "cover-letter"
+            blocks, name = exports.letter_blocks(_complete(_text(body, "text", "Cover letter", 12_000))), "cover-letter"
         elif target == "interview":
             rows = body.get("questions")
             if not isinstance(rows, list) or not rows:

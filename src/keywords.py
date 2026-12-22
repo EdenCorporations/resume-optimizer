@@ -126,20 +126,33 @@ def label(name: str) -> str:
     return _DISPLAY.get(name) or name[:1].upper() + name[1:]
 
 
+def job_sentences(job: str) -> list[str]:
+    """The job description as sentences, each an exact piece of it."""
+    out = []
+    for line in job.split("\n"):
+        line = line.strip().lstrip("-*\u2022\u2013\u25cf\u25aa ").strip()
+        out.extend(part.strip() for part in re.split(r"(?<=[.!?;])\s+(?=[A-Z])", line))
+    return [part for part in out if 4 <= len(part) <= 260]
+
+
 def coverage(resume: str, job_description: str, limit: int = 30) -> dict:
     """Matched and missing job terms, most important first."""
+    sentences = job_sentences(job_description)
     wanted = find_terms(job_description)
     required = re.split(r"nice to have|preferred|bonus|desirable", job_description, maxsplit=1, flags=re.I)[0]
     rows = []
     for name, names in wanted.items():
         mentions = _count(names, job_description)
         weight = 1 if name in _SOFT else 2
-        if _count(names, required):
+        must = bool(_count(names, required))
+        if must:
             weight += 1
         rows.append({
             "term": label(name),
             "mentions": mentions,
             "in_resume": _count(names, resume),
+            "required": must,
+            "quote": next((sentence for sentence in sentences if _count(names, sentence)), ""),
             "weight": weight,
             "position": min(m.start() for n in names if (m := _pattern(n).search(job_description))),
         })
@@ -149,7 +162,7 @@ def coverage(resume: str, job_description: str, limit: int = 30) -> dict:
     matched = sum(row["weight"] for row in rows if row["in_resume"])
 
     def public(row: dict) -> dict:
-        return {key: row[key] for key in ("term", "mentions", "in_resume")}
+        return {key: row[key] for key in ("term", "mentions", "in_resume", "required", "quote")}
 
     return {
         "matched": [public(row) for row in rows if row["in_resume"]],

@@ -5,8 +5,9 @@ Run it, then point the app at it:
     python -m tests.mock_groq
     GROQ_BASE_URL=http://127.0.0.1:5099 GROQ_API_KEY=gsk_local python app.py
 
-Answers fit the sample resume. MOCK_DELAY sets seconds per call and
-MOCK_FAIL is a comma-separated list of stages that should fail.
+Answers fit the sample resume. MOCK_DELAY sets seconds per call, MOCK_FAIL is a
+comma-separated list of stages that should fail, and MOCK_BUSY is a list of
+stages that are rate limited unless the visitor sends a key of their own.
 """
 
 from __future__ import annotations
@@ -52,54 +53,97 @@ ANSWERS: dict[str, dict] = {
     "suggestionoutput": {
         "suggestions": [
             {
+                "section": "Summary",
+                "original_text": "Responsible for reporting, dashboards and helping teams make sense of their numbers.",
+                "replacement_text": "Produces reports and dashboards, and helps finance, planning and operations teams make sense of their numbers.",
+                "reason": "Names the teams the job names. All three come from your own lines at Calder Freight.",
+                "question": "",
+            },
+            {
                 "section": "Experience",
                 "original_text": "Responsible for weekly sales reporting in SQL and Excel for 42 stores.",
-                "replacement_text": "Produced weekly sales reporting in SQL and Excel for 42 stores.",
-                "reason": "Starts with what you did, which the job asks for under building reports managers rely on.",
-                "question": "Who used these reports, and what did they decide with them?",
+                "replacement_text": "Produce weekly sales reports in SQL and Excel for 42 stores.",
+                "reason": "Says what you do. Nothing new was added.",
+                "question": "",
             },
             {
                 "section": "Experience",
                 "original_text": "Worked on Tableau dashboards that are used by regional managers to look at stock levels and returns.",
-                "replacement_text": "Built Tableau dashboards that regional managers use to track stock levels and returns.",
-                "reason": "The job's first duty is building dashboards that managers rely on.",
-                "question": "",
+                "replacement_text": "Worked on Tableau dashboards that regional managers use to track stock levels and returns.",
+                "reason": "Shorter, and the managers who use it come first.",
+                "question": "Which of these dashboards did you make yourself?",
+            },
+            {
+                "section": "Experience",
+                "original_text": "Helped with A/B testing of the loyalty emails, which raised repeat purchases by 9%.",
+                "replacement_text": "Helped with A/B testing of loyalty emails that raised repeat purchases by 9%.",
+                "reason": "Brings the test and its result together.",
+                "question": "Did you do the design, the analysis or both?",
             },
             {
                 "section": "Experience",
                 "original_text": "Did data cleaning on supplier files using Python and pandas, cutting manual checks from 6 hours to 1 hour a week.",
-                "replacement_text": "Automated supplier file cleaning in Python and pandas, cutting manual checks from 6 hours to 1 hour a week.",
-                "reason": "Names the skill first and keeps your own figures.",
+                "replacement_text": "Cleaned supplier files with Python and pandas, cutting manual checks from 6 hours to 1 hour a week.",
+                "reason": "Python and pandas come sooner. Both figures are yours.",
                 "question": "",
             },
             {
                 "section": "Experience",
-                "original_text": "Made monthly delivery performance reports for the operations team.",
-                "replacement_text": "Reported on monthly delivery performance for the operations team.",
-                "reason": "The role sits in an operations team, so this experience deserves a stronger verb.",
-                "question": "Did a report ever lead to a change in how deliveries were run?",
+                "original_text": "Was involved in moving reports from spreadsheets to a PostgreSQL database.",
+                "replacement_text": "Helped move reports from spreadsheets to a PostgreSQL database.",
+                "reason": "\u201cWas involved in\u201d hides that you did some of the work.",
+                "question": "Which part did you move?",
             },
             {
                 "section": "Experience",
                 "original_text": "Answered data questions from finance, planning and customer service.",
-                "replacement_text": "Turned questions from finance, planning and customer service into clear analysis.",
-                "reason": "Mirrors the job's wording about turning questions into analysis.",
+                "replacement_text": "Answered data questions from stakeholders in finance, planning and customer service.",
+                "reason": "\u201cStakeholders\u201d is the job\u2019s word. The three teams are yours.",
+                "question": "",
+            },
+            # Everything below must be refused by the server.
+            {
+                "section": "Experience",
+                "original_text": "Made monthly delivery performance reports for the operations team.",
+                "replacement_text": "Made monthly delivery performance reports in Looker for the operations team.",
+                "reason": "Adds a tool the job names.",
+                "question": "",
+            },
+            {
+                "section": "Experience",
+                "original_text": "Helped with A/B testing of the loyalty emails, which raised repeat purchases by 9%.",
+                "replacement_text": "Helped with A/B testing of loyalty promotions by email, which raised repeat purchases by 9%.",
+                "reason": "The job mentions promotions.",
                 "question": "",
             },
             {
                 "section": "Experience",
                 "original_text": "Was involved in moving reports from spreadsheets to a PostgreSQL database.",
                 "replacement_text": "Led the move of 120 reports from spreadsheets to Snowflake.",
-                "reason": "Invented on purpose: the server must reject this.",
+                "reason": "Sounds more senior.",
+                "question": "",
+            },
+            {
+                "section": "Experience",
+                "original_text": "Worked on Tableau dashboards that are used by regional managers to look at stock levels and returns.",
+                "replacement_text": "Built Tableau dashboards that regional managers use to track stock levels and returns.",
+                "reason": "A stronger verb.",
                 "question": "",
             },
             {
                 "section": "Experience",
                 "original_text": "This sentence does not exist in the resume.",
                 "replacement_text": "Neither does this one.",
-                "reason": "The server must reject this too.",
+                "reason": "Not in the file.",
                 "question": "",
             },
+        ]
+    },
+    "askoutput": {
+        "questions": [
+            {"about": "scale", "question": "How many people used this, and how often?"},
+            {"about": "result", "question": "Did it save 30% of their time?"},
+            {"about": "result", "question": "What could they do with it that they could not do before?"},
         ]
     },
     "letteroutput": {
@@ -140,9 +184,20 @@ TRANSCRIPT = (
 )
 
 
+def rewrites(payload: dict) -> dict:
+    """Two versions of the line: one that overstates, and one built from the answers."""
+    text = payload["messages"][-1]["content"]
+    line = text.split("<line>\n")[1].split("\n</line>")[0].rstrip(".")
+    said = text.split("<answers>\n")[1].split("\n</answers>")[0].split("\n")
+    said = " and ".join(part.rstrip(".")[:1].lower() + part.rstrip(".")[1:] for part in said)
+    return {"rewrites": [f"Led work that saved 30%: {line}.", f"{line}; {said}."]}
+
+
 def answer(payload: dict) -> str:
     """The canned message content for one chat completion request."""
     shape = payload.get("response_format", {}).get("json_schema", {}).get("name", "")
+    if shape == "rewriteoutput":
+        return json.dumps(rewrites(payload))
     if shape in ANSWERS:
         return json.dumps(ANSWERS[shape])
     if "response_format" in payload:  # JSON object mode: identify the stage by its schema
@@ -183,6 +238,9 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(float(os.getenv("MOCK_DELAY", "0.6")) * {"scoreoutput": 1, "gapoutput": 1.6, "suggestionoutput": 2.4}.get(shape, 1))
         if shape and shape in os.getenv("MOCK_FAIL", "").split(","):
             self._reply(500, {"error": {"message": "mock failure"}})
+            return
+        if shape in os.getenv("MOCK_BUSY", "").split(",") and self.headers.get("Authorization") == "Bearer gsk_local":
+            self._reply(429, {"error": {"message": "mock limit"}}, {"retry-after": "40"})
             return
         self._reply(200, completion(payload))
 

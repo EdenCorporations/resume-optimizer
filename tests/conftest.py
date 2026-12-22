@@ -10,7 +10,7 @@ for name in (
     "GROQ_API_KEY", "GROQ_MODELS", "GROQ_MODEL", "GROQ_VISION_MODELS", "GROQ_BASE_URL", "AI_GATEWAY_API_KEY",
     "AI_GATEWAY_MODELS", "VERCEL_OIDC_TOKEN", "OPENROUTER_API_KEY", "OPENROUTER_MODELS", "OPENROUTER_MODEL",
     "BRAVE_API_KEY", "FIRECRAWL_API_KEY", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN",
-    "KV_REST_API_URL", "KV_REST_API_TOKEN", "KEY_ENCRYPTION_SECRET", "VERCEL", "APP_ENV",
+    "KV_REST_API_URL", "KV_REST_API_TOKEN", "KEY_ENCRYPTION_SECRET", "VERCEL", "APP_ENV", "DONATIONS_ENABLED",
 ):
     os.environ[name] = ""
 
@@ -133,13 +133,13 @@ def vault():
 def settings():
     return Settings(
         groq_api_key=OWNER, redis_url=REDIS, redis_token="redis-token",
-        key_encryption_secret=SECRET, production=True, on_vercel=True,
+        key_encryption_secret=SECRET, production=True, on_vercel=True, donations_enabled=True,
     )
 
 
 @pytest.fixture
 def pool(store, vault, clock):
-    return KeyPool(store, vault, OWNER, clock)
+    return KeyPool(store, vault, OWNER, clock, use_donated=True)
 
 
 @pytest.fixture

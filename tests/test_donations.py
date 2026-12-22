@@ -153,7 +153,7 @@ def test_production_without_storage_or_secret_disables_donations(settings, http,
 
 
 def test_local_development_uses_memory(http):
-    app = create_app(Settings(groq_api_key=OWNER), http=http)
+    app = create_app(Settings(groq_api_key=OWNER, donations_enabled=True), http=http)
     assert donate(app.test_client()).status_code == 201
 
 

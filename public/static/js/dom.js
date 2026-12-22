@@ -12,16 +12,14 @@ export function el(tag, props = {}, ...children) {
     else node.setAttribute(name, value === true ? "" : value);
   }
   for (const child of children.flat(Infinity)) {
-    if (child !== undefined && child !== null && child !== false) node.append(child);
+    if (child !== undefined && child !== null && child !== false && child !== "") node.append(child);
   }
   return node;
 }
 
-const PATHS = {
-  pass: "M4 12.5l5 5L20 6.5",
-  warn: "M12 5v9M12 18.5v.5",
-  fail: "M6 6l12 12M18 6L6 18",
-};
+export const button = (text, onclick, kind = "btn", props = {}) => el("button", { type: "button", class: kind, text, onclick, ...props });
+
+const PATHS = { tick: "M4 12.5l5 5L20 6.5", warn: "M12 5v9M12 18.5v.5", lost: "M6 6l12 12M18 6L6 18" };
 
 export function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -45,8 +43,8 @@ export function showError(node, message) {
   node.hidden = !message;
 }
 
-export async function copy(text, button) {
-  const label = button.dataset.label || (button.dataset.label = button.textContent);
+export async function copy(text, target) {
+  const label = target.dataset.label || (target.dataset.label = target.textContent);
   let done = true;
   try {
     await navigator.clipboard.writeText(text);
@@ -57,11 +55,11 @@ export async function copy(text, button) {
     area.select();
     done = document.execCommand("copy");
     area.remove();
-    button.focus();
+    target.focus();
   }
-  button.textContent = done ? "Copied" : "Copy failed";
-  announce(button.textContent);
-  setTimeout(() => { button.textContent = label; }, 1800);
+  target.textContent = done ? "Copied" : "Copy failed";
+  announce(target.textContent);
+  setTimeout(() => { target.textContent = label; }, 1800);
 }
 
 export function save(blob, name) {
@@ -73,15 +71,19 @@ export function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
-export async function busy(button, label, task) {
-  if (button.getAttribute("aria-disabled") === "true") return undefined;
-  const before = button.textContent;
-  button.setAttribute("aria-disabled", "true");
-  button.textContent = label;
+export async function busy(target, label, task) {
+  if (target.getAttribute("aria-disabled") === "true") return undefined;
+  const before = target.textContent;
+  target.setAttribute("aria-disabled", "true");
+  target.textContent = label;
   try {
     return await task();
   } finally {
-    button.removeAttribute("aria-disabled");
-    button.textContent = before;
+    target.removeAttribute("aria-disabled");
+    target.textContent = before;
   }
 }
+
+export const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+export const when = (time) => new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(time));
+export const jobName = ({ job_title: title, company }) => title + (company ? `, ${company}` : "");

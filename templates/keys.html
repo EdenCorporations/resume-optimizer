@@ -1,72 +1,79 @@
 {% extends "base.html" %}
-{% block title %}Donate a Groq key: Resume Optimizer{% endblock %}
+{% block title %}{{ "Lend a key" if donations else "Use your own key" }}: Resume Optimizer{% endblock %}
 {% block content %}
-<div class="article">
-  <section>
-    <h1>Donate a Groq key</h1>
-    <p>This tool is free because people lend it API keys. Requests are shared out across every key in the pool, so one more key means shorter waits for everyone.</p>
-    <dl class="pool" id="pool" hidden>
-      <div><dt>Keys in the pool</dt><dd id="pool-active"></dd></div>
-      <div><dt>Ready now</dt><dd id="pool-ready"></dd></div>
-      <div><dt>Models available</dt><dd id="pool-models"></dd></div>
-    </dl>
-  </section>
-
-  <section aria-labelledby="know">
-    <h2 id="know">Before you donate</h2>
-    <ul class="facts-list">
-      <li>Your key will be used for other people's requests, including their resume text.</li>
-      <li>That usage counts against your own Groq limits. If your account has billing turned on, it can cost you money.</li>
-      <li>Create a separate key just for this, so you can revoke it without breaking anything else.</li>
-      <li>You can remove the key on this page at any time, or revoke it in the <a href="https://console.groq.com/keys" rel="noopener">Groq console</a>.</li>
-      <li>The key is encrypted before it is stored, and it is never shown again.</li>
-    </ul>
-  </section>
+<div class="keys on-red">
+  {% if donations %}
+  <h1>A key on loan, not given away</h1>
+  <p class="pitch">This tool is free because people lend it Groq API keys, and requests take turns across all of them. <span id="pool"></span></p>
 
   {% if blocked_reason %}
-  <section>
-    <div class="notice alert">
-      <p><strong>Donations are switched off.</strong> {{ blocked_reason }} No key can be submitted until that is fixed.</p>
-    </div>
-  </section>
+  <div class="slip whole"><div class="main"><h2>Donations are switched off</h2><p>{{ blocked_reason }} No key can be lent until that is fixed.</p></div></div>
   {% else %}
-  <section aria-labelledby="donate-title">
-    <h2 id="donate-title">Add your key</h2>
-    {% if temporary %}<p class="notice small">Local mode: keys are held in memory and are lost when the server restarts.</p>{% endif %}
-    <form id="donate-form" class="form-sheet sheet" novalidate>
-      <div class="field">
-        <label for="key">Groq API key</label>
-        <input type="password" id="key" autocomplete="off" spellcheck="false" aria-describedby="key-hint donate-error">
-        <p class="hint" id="key-hint">Starts with gsk_. It is tested with Groq before it is accepted.</p>
-      </div>
-      <label class="check">
-        <input type="checkbox" id="consent" aria-describedby="donate-error">
-        <span>I own this key. I agree that it will be used for other people's requests and that the usage counts against my limits.</span>
-      </label>
-      <p class="error-text" id="donate-error" hidden></p>
-      <div><button type="submit" class="btn primary" id="donate-submit">Test and donate key</button></div>
-    </form>
-    <div id="donated" class="form-sheet sheet" tabindex="-1" hidden>
-      <h3 id="donated-title"></h3>
-      <p>Save this removal token. It is the only way to remove the key from this page, and it cannot be shown again.</p>
-      <p class="token" id="token"></p>
-      <div><button type="button" class="btn" id="copy-token">Copy token</button></div>
+  <div class="slip">
+    <div class="main">
+      <h2>Loan slip</h2>
+      {% if temporary %}<p class="hint">Local mode: keys are held in memory and are lost when the server restarts.</p>{% endif %}
+      <ul class="terms">
+        <li><b>Used for</b><span>Other people’s requests. Their resume text passes through your Groq account.</span></li>
+        <li><b>Costs you</b><span>It counts against your Groq limits. If billing is turned on, it can cost you money.</span></li>
+        <li><b>Best practice</b><span>Create a separate key just for this, so you can revoke it without breaking anything else.</span></li>
+        <li><b>Kept</b><span>Encrypted before it is stored. Never shown again.</span></li>
+        <li><b>Return</b><span>Any time, with the stub. Or revoke it in the <a href="https://console.groq.com/keys" rel="noopener">Groq console</a>, and it stops being used the first time Groq rejects it.</span></li>
+      </ul>
+      <form id="donate-form" novalidate>
+        <div class="fl">
+          <label for="key">Groq API key</label>
+          <input type="password" id="key" autocomplete="off" spellcheck="false" aria-describedby="key-hint donate-error">
+          <p class="hint" id="key-hint">Starts with gsk_. We test it with Groq before we accept it.</p>
+        </div>
+        <label class="agree" for="consent">
+          <input type="checkbox" id="consent" aria-describedby="donate-error">
+          <span>I own this key. I agree that it will run other people’s requests and that the usage counts against my limits.</span>
+        </label>
+        <p class="err" id="donate-error" hidden></p>
+        <button type="submit" class="btn pen" id="donate-submit">Test and lend this key</button>
+      </form>
+      <p id="lent" hidden><b id="lent-title"></b> Keep the stub. It is the only way to return the key from this page.</p>
+    </div>
+    <div class="stub" id="stub">
+      <h2 id="stub-title" tabindex="-1">Your stub</h2>
+      <p class="token blank" id="token">Your removal token is printed here once Groq accepts the key. It is shown once.</p>
+      <button type="button" class="btn pen" id="copy-token" hidden>Copy token</button>
+    </div>
+  </div>
+  {% endif %}
+  {% else %}
+  <h1>Bring your own key</h1>
+  <p class="pitch">Everyone here shares one Groq limit. When it runs out, a free key of your own gets you moving again, for this session only.</p>
+  {% endif %}
+
+  <section class="slip whole" id="own-key" aria-labelledby="own-title">
+    <div class="main">
+      <h2 id="own-title">Use your own key for this session</h2>
+      <ol class="steps">
+        <li>Open the <a href="https://console.groq.com/keys" rel="noopener">Groq console</a> and sign in. A free account is enough.</li>
+        <li>Create an API key and copy it. It starts with gsk_.</li>
+        <li>Paste it here, then go back to your resume.</li>
+      </ol>
+      <div id="own-key-form"></div>
+      <ul class="terms">
+        <li><b>Where it stays</b><span>In this tab, until you close it or press “Forget my key”. It goes with each of your requests and is never saved on our server.</span></li>
+        <li><b>Whose limits</b><span>Yours. If billing is on in your Groq account, use can cost you money.</span></li>
+        <li><b>Who else uses it</b><span>Nobody. It only ever runs your own requests.</span></li>
+      </ul>
+      <p><a class="btn" href="/" id="back-to-work">Back to your resume</a></p>
     </div>
   </section>
 
-  <section aria-labelledby="remove-title">
-    <h2 id="remove-title">Remove a key</h2>
-    <form id="remove-form" class="form-sheet sheet" novalidate>
-      <div class="field">
-        <label for="removal-token">Removal token</label>
-        <input type="text" id="removal-token" autocomplete="off" spellcheck="false" aria-describedby="remove-hint remove-result">
-        <p class="hint" id="remove-hint">Starts with remove_. If you lost it, revoke the key in the Groq console instead. The pool stops using a revoked key the first time Groq rejects it.</p>
-      </div>
-      <p class="small" id="remove-result" hidden></p>
-      <div><button type="submit" class="btn">Remove key</button></div>
-    </form>
-  </section>
-  {% endif %}
+  <form class="ret" id="remove-form" novalidate>
+    <h2>{{ "Return a key" if donations else "Did you lend us a key before?" }}</h2>
+    {% if not donations %}<p>We no longer take keys and don’t use the ones we have. Your removal token still deletes yours.</p>{% endif %}
+    <label for="removal-token">Removal token</label>
+    <input type="text" id="removal-token" autocomplete="off" spellcheck="false" aria-describedby="remove-hint remove-result">
+    <p id="remove-hint">Starts with remove_. If you lost it, revoke the key in the Groq console instead.</p>
+    <p id="remove-result" class="result" hidden></p>
+    <button type="submit" class="btn">{{ "Return this key" if donations else "Delete this key" }}</button>
+  </form>
 </div>
 {% endblock %}
 {% block scripts %}<script type="module" src="/static/js/keys.js"></script>{% endblock %}

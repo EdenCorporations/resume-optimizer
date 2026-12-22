@@ -14,11 +14,13 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph, SimpleDocTemplate
 
 HEADING_WORDS = re.compile(
-    r"^(professional |work |career |technical |core |key |relevant |selected |additional )?"
+    r"^(professional |work |career |technical |core |key |relevant |selected |additional |academic |personal |course |university )?"
     r"(summary|profile|objective|about|experience|employment|history|education|skills|competencies|projects|"
     r"certifications?|licen[cs]es|awards|honou?rs|publications|languages|interests|volunteer(ing)?|training|"
-    r"achievements|references)\b.{0,25}$", re.I,
+    r"achievements|references|coursework|modules|internships?|placements?|activities|leadership)\b.{0,25}$", re.I,
 )
+
+_DATES = re.compile(r"(?:19|20)\d{2}\s*(?:-|\u2013|\u2014|to|until)\s*(?:[A-Za-z]{3,9}\.?\s*)?(?:\d{1,2}/)?(?:(?:19|20)\d{2}|present|current|now)", re.I)
 
 
 @dataclass
@@ -34,6 +36,28 @@ def is_heading(line: str) -> bool:
     letters = [char for char in text if char.isalpha()]
     shouting = len(letters) > 3 and all(char.isupper() for char in letters) and "@" not in text
     return bool(HEADING_WORDS.match(text)) or shouting
+
+
+def line_kinds(text: str) -> list[str]:
+    """What each line of a resume is: name, contact, heading, role, bullet or body."""
+    kinds = []
+    started = False
+    for number, raw in enumerate(text.split("\n")):
+        line = raw.strip()
+        if not started and line and len(line) < 60 and not is_heading(line) and "@" not in line:
+            kinds.append("name")
+        elif line.startswith("\u2022"):
+            kinds.append("bullet")
+        elif is_heading(line):
+            kinds.append("heading")
+        elif number < 8 and re.search(r"@|linkedin\.com|\+?\d[\d ().-]{8,}\d", line, re.I) and not _DATES.search(line):
+            kinds.append("contact")
+        elif len(line) < 130 and _DATES.search(line):
+            kinds.append("role")
+        else:
+            kinds.append("body")
+        started = started or bool(line)
+    return kinds
 
 
 def resume_blocks(text: str) -> list[Block]:

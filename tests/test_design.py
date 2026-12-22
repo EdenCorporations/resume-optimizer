@@ -1,4 +1,4 @@
-"""Design tokens meet WCAG AA contrast, and the front end stays free of markup injection."""
+"""Design tokens meet WCAG AA contrast, motion follows the plan, and no markup is built from strings."""
 
 from __future__ import annotations
 
@@ -11,15 +11,9 @@ from tests.conftest import ROOT
 
 CSS = (ROOT / "public/static/css/app.css").read_text(encoding="utf-8")
 JS = sorted((ROOT / "public/static/js").glob("*.js"))
-
-
-def tokens(selector: str) -> dict[str, str]:
-    block = CSS.split(selector + " {", 1)[1].split("}", 1)[0]
-    return dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", block))
-
-
-LIGHT = tokens(":root")
-DARK = {**LIGHT, **tokens(':root[data-theme="dark"]')}
+DESIGN = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
+ROOT_BLOCK = CSS.split(":root {", 1)[1].split("}", 1)[0]
+TOKENS = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", ROOT_BLOCK))
 
 
 def luminance(color: str) -> float:
@@ -33,20 +27,36 @@ def contrast(a: str, b: str) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
-@pytest.mark.parametrize("theme", [LIGHT, DARK], ids=["light", "dark"])
 @pytest.mark.parametrize("front,back,ratio", [
-    ("ink", "sheet", 4.5), ("ink", "desk", 4.5), ("ink-soft", "sheet", 4.5), ("ink-soft", "desk", 4.5),
-    ("alert", "sheet", 4.5), ("alert", "desk", 4.5), ("marker-ink", "marker", 4.5), ("sheet", "ink", 4.5),
-    ("edge", "sheet", 3), ("edge", "desk", 3),
+    ("print", "paper", 4.5), ("soft", "paper", 4.5), ("pencil", "paper", 4.5), ("ink", "paper", 4.5), ("heading", "paper", 4.5),
+    ("alert", "paper", 4.5), ("paper", "cover", 4.5), ("paper", "spine", 4.5), ("paper", "ink", 4.5), ("paper", "ink-deep", 4.5),
+    ("ink-deep", "field", 4.5), ("soft", "field", 4.5), ("print", "field", 4.5), ("pencil", "field", 3),
 ])
-def test_contrast(theme, front, back, ratio):
-    assert contrast(theme[front], theme[back]) >= ratio
+def test_contrast(front, back, ratio):
+    assert contrast(TOKENS[front], TOKENS[back]) >= ratio
+
+
+def test_both_greys_of_the_pencil_texture_are_readable():
+    greys = re.search(r"repeating-linear-gradient\(112deg, (#\w{6}) [^#]*(#\w{6})", CSS).groups()
+    assert all(contrast(grey, TOKENS["paper"]) >= 4.5 for grey in greys)
 
 
 def test_design_document_lists_the_real_tokens():
-    text = (ROOT / "DESIGN.md").read_text(encoding="utf-8")
-    for name in ("desk", "sheet", "ink", "ink-soft", "line", "edge", "marker", "marker-ink", "alert"):
-        assert f"| `--{name}` | `{LIGHT[name].upper()}` | `{DARK[name].upper()}` |" in text
+    for name, value in TOKENS.items():
+        assert f"| `--{name}` | `{value.upper()}` |" in DESIGN, name
+
+
+def test_colours_come_from_tokens_that_exist():
+    assert set(re.findall(r"var\(--([\w-]+)\)", CSS)) <= set(re.findall(r"--([\w-]+):", ROOT_BLOCK)) | {"c1", "c2", "c3"}
+
+
+def test_margin_marks_are_graphite_and_not_red():
+    assert "color: var(--pencil)" in CSS.split(".mark {", 1)[1].split("}", 1)[0]
+    assert "cover" not in "".join(re.findall(r"\.mark[^{]*\{[^}]*\}", CSS))
+
+
+def test_there_is_no_half_made_dark_theme():
+    assert "data-theme" not in CSS and "prefers-color-scheme" not in CSS and "color-scheme: light" in ROOT_BLOCK
 
 
 @pytest.mark.parametrize("path", JS, ids=lambda path: path.name)
@@ -55,8 +65,17 @@ def test_scripts_never_build_html_from_strings(path):
     assert not re.search(r"innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function", source)
 
 
-def test_reduced_motion_is_respected():
-    assert "prefers-reduced-motion: reduce" in CSS
+def test_motion_is_cheap_and_can_be_turned_off():
+    assert "prefers-reduced-motion: reduce" in CSS and "transition: all" not in CSS and "@keyframes" not in CSS
+    moved = {name.strip() for rule in re.findall(r"transition:([^;]+);", CSS) for name in re.findall(r"(?:^|,)\s*([a-z-]+) \d", rule)}
+    assert moved <= {"transform", "background-color"}
+    motion = (ROOT / "public/static/js/motion.js").read_text(encoding="utf-8")
+    assert "prefers-reduced-motion: reduce" in motion
+    frames = set(re.findall(r"[{,] (\w+): ", " ".join(re.findall(r"\[\{.*?\}\s*,?\s*\]", motion, re.S))))
+    assert frames <= {"opacity", "transform", "clipPath", "offset"}
+    for path in JS:
+        if path.name != "motion.js":
+            assert ".animate(" not in path.read_text(encoding="utf-8"), "all motion lives in motion.js"
 
 
 def test_templates_have_no_inline_script_or_style():
@@ -65,6 +84,14 @@ def test_templates_have_no_inline_script_or_style():
         assert not re.search(r"\sstyle=|\son\w+=|<style", source), path.name
         for attributes in re.findall(r"<script([^>]*)>", source):
             assert "src=" in attributes or "application/json" in attributes
+
+
+def test_fonts_are_ours_and_licensed():
+    fonts = ROOT / "public/static/fonts"
+    used = set(re.findall(r'url\("\.\./fonts/([^"]+)"\)', CSS))
+    assert used == {path.name for path in fonts.glob("*.woff2")}
+    for family in ("Besley", "Cabin", "Carlito"):
+        assert "SIL OPEN FONT LICENSE" in (fonts / f"{family}-LICENSE.txt").read_text(encoding="utf-8").upper()
 
 
 def test_vercel_configuration():

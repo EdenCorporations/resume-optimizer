@@ -1,70 +1,74 @@
-import { $, announce, busy, el, showError } from "./dom.js";
-import { get, parseFile, sessionKey, stage as callStage } from "./api.js";
-import { applyAccepted } from "./diff.js";
-import * as store from "./store.js";
-import { renderEdits } from "./edits.js";
-import { renderGaps, renderInterview, renderKeywords, renderLetter, renderScores } from "./panels.js";
+// The cover, the pages of the book, and the stages that fill them.
 
-const tones = JSON.parse($("tones").textContent);
-const STAGES = [
-  { id: "ats", label: "Tracking checks", model: false },
-  { id: "research", label: "Company research", model: false },
-  { id: "score", label: "Scores", model: true },
-  { id: "gaps", label: "Strengths and gaps", model: true },
-  { id: "suggestions", label: "Edits", model: true },
-];
-const TABS = [["edits", "Edits"], ["scores", "Scores"], ["keywords", "Keywords"], ["gaps", "Gaps"], ["letter", "Cover letter"], ["interview", "Interview"]];
+import { $, announce, busy, button, el, jobName, plural, save, showError, when } from "./dom.js";
+import { compareJobs, exportDocument, generate, get, parseFile, readAsParser, sessionKey, stage as callStage } from "./api.js";
+import { bare, blankLines, exportEdits, finalText, isInk, lines, nextId, revive, settings, tally } from "./model.js";
+import { STAGES, resumePage } from "./book.js";
+import { parserPage } from "./parser.js";
+import { interviewPage, letterPage } from "./letter.js";
+import { versionList, versionsPage } from "./versions.js";
+import { comparePage } from "./compare.js";
+import { checks, versions } from "./store.js";
+import { ownKey } from "./key.js";
+import { openCover } from "./motion.js";
+
+const PAGES = { resume: ["Resume", resumePage], parser: ["Parser", parserPage], letter: ["Letter", letterPage], interview: ["Interview", interviewPage], versions: ["Versions", versionsPage] };
 const AUTO_RETRIES = 2;
 const LONGEST_WAIT = 60;
+const CURRENT = "current-check";
 
-let picked = null;   // { file, parsed } on the start screen
-let check = null;    // the check being reviewed
-let activeTab = "edits";
-let saveTimer = 0;
-let ticker = 0;
+let picked = null;   // { file, parsed, notes, original } on the cover
+let check = null;    // the open book
+let view = null;     // the page being shown
+let comparison = null;
+let tab = "";
 
-// -- start screen: file ----------------------------------------------------
+const remember = (id) => { try { if (id) sessionStorage.setItem(CURRENT, id); else sessionStorage.removeItem(CURRENT); } catch { /* storage blocked */ } };
+const recall = () => { try { return sessionStorage.getItem(CURRENT); } catch { return null; } };
+
+// -- the label: file -------------------------------------------------------
 
 const fileInput = $("file");
+const emptyLine = $("file-name").textContent;
 let readTicket = 0;
 
 function showFile() {
-  const ready = Boolean(picked);
-  $("drop").hidden = ready;
-  $("file-ready").hidden = !ready;
-  $("peek").hidden = $("peek-label").hidden = !picked?.parsed;
-  $("file-notes").hidden = !picked?.parsed?.notes.length;
-  if (!ready) return;
-  $("file-name").textContent = picked.file.name + (picked.parsed ? "" : " (reading)");
-  if (picked.parsed) {
-    $("peek").textContent = picked.parsed.text;
-    $("file-notes").replaceChildren(...picked.parsed.notes.map((note) => el("p", { class: "notice", text: note })));
+  $("choose").textContent = picked ? "Choose another" : "Choose a file";
+  $("file-name").textContent = !picked ? emptyLine : picked.parsed ? picked.file.name : `${picked.file.name} (reading\u2026)`;
+  const notes = [...(picked?.parsed?.notes || []), ...(picked?.notes || [])].map((text) => el("p", { class: "hint", text }));
+  if (picked?.original) notes.push(button("Use the original file instead", () => choose(picked.original), "link"));
+  if (picked?.parsed?.looks_early && !$("student").checked) {
+    notes.push(el("p", { class: "hint", text: "This looks like the start of a career. If it is, tick the box below and it will be marked that way." }));
   }
+  $("file-notes").replaceChildren(...notes);
+  $("file-notes").hidden = !notes.length;
 }
 
-async function choose(file) {
+async function choose(file, extra = {}) {
   const ticket = ++readTicket;
   showError($("file-error"), "");
   const limit = Number($("start-form").dataset.maxMb);
   const complain = (message) => { picked = null; showFile(); showError($("file-error"), message); announce(message); };
   if (!/\.(docx|pdf)$/i.test(file.name)) return complain("Choose a .docx or .pdf file.");
   if (file.size > limit * 1024 * 1024) return complain(`This file is larger than ${limit} MB.`);
-  picked = { file, parsed: null };
+  picked = { file, parsed: null, ...extra };
   showFile();
+  const since = performance.now();
   try {
     const parsed = await parseFile(file);
-    if (ticket !== readTicket) return;
-    picked.parsed = parsed;
+    if (ticket !== readTicket) return undefined;
+    picked.parsed = { ...parsed, took: performance.now() - since };
     showFile();
     announce(`${file.name} is ready.`);
   } catch (error) {
     if (ticket === readTicket) complain(error.message);
   }
+  return undefined;
 }
 
 $("choose").addEventListener("click", () => fileInput.click());
 fileInput.addEventListener("change", () => { if (fileInput.files[0]) choose(fileInput.files[0]); fileInput.value = ""; });
-$("file-remove").addEventListener("click", () => { readTicket++; picked = null; showFile(); $("choose").focus(); });
+$("student").addEventListener("change", showFile);
 for (const name of ["dragover", "dragleave", "drop"]) {
   $("drop").addEventListener(name, (event) => {
     event.preventDefault();
@@ -73,7 +77,7 @@ for (const name of ["dragover", "dragleave", "drop"]) {
   });
 }
 
-$("sample").addEventListener("click", (event) => busy(event.currentTarget, "Filling in", async () => {
+$("sample").addEventListener("click", (event) => busy(event.currentTarget, "Filling in\u2026", async () => {
   try {
     const sample = await (await fetch("/static/samples/sample.json")).json();
     const blob = await (await fetch(sample.file)).blob();
@@ -81,306 +85,365 @@ $("sample").addEventListener("click", (event) => busy(event.currentTarget, "Fill
     $("company").value = sample.company;
     $("job-description").value = sample.job_description;
     ["job-title", "job-description"].forEach((id) => fieldError(id, ""));
-    await choose(new File([blob], sample.file_name, { type: blob.type }));
+    await choose(new File([blob], sample.file_name, { type: blob.type }), { notes: ["A made-up person. Elena Marsh does not exist."] });
   } catch {
     showError($("file-error"), "The sample could not be loaded. Try again.");
   }
 }));
 
-// -- start screen: submit --------------------------------------------------
+// -- the label: more jobs, and opening the book ----------------------------
 
 function fieldError(id, message) {
   $(id).setAttribute("aria-invalid", message ? "true" : "false");
   showError($(`${id}-error`), message);
 }
 
+const extraJobs = () => [...$("more-jobs").children].map((box) => box.dataset.n);
+const jobCount = () => 1 + extraJobs().length;
+
+function drawJobCount() {
+  $("submit").textContent = jobCount() > 1 ? `Compare ${jobCount()} jobs` : "Open the book";
+  $("add-job").hidden = jobCount() >= settings.max_jobs;
+}
+
+$("add-job").addEventListener("click", () => {
+  const n = String(Math.max(1, ...extraJobs().map(Number)) + 1);
+  const field = (name, label, tag, limit) => el("div", { class: "fl" }, el("label", { for: `${name}-${n}`, text: label }),
+    el(tag, { id: `${name}-${n}`, type: tag === "input" ? "text" : null, maxlength: String(limit), autocomplete: "off", "aria-describedby": `${name}-${n}-error` }), el("p", { class: "err", id: `${name}-${n}-error`, hidden: true }));
+  const box = el("fieldset", { class: "another", "data-n": n, "aria-label": "Another job" }, el("div", { class: "head" }, el("h3", { text: "Another job" }),
+    button("Take it off", () => { box.remove(); drawJobCount(); $("add-job").focus(); }, "link")),
+  field("job-title", "Job title", "input", 150), field("job-description", "Job description", "textarea", $("job-description").maxLength), field("company", "Company (optional)", "input", 120));
+  $("more-jobs").append(box);
+  drawJobCount();
+  $(`job-title-${n}`).focus();
+});
+
+const jobFrom = (suffix) => ({
+  job_title: $(`job-title${suffix}`).value.trim(), company: $(`company${suffix}`).value.trim(), job_description: $(`job-description${suffix}`).value.trim(),
+});
+
 $("start-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const title = $("job-title").value.trim();
-  const description = $("job-description").value.trim();
-  fieldError("job-title", title ? "" : "Enter the job title.");
-  fieldError("job-description", description ? "" : "Paste the job description.");
-  showError($("file-error"), picked?.parsed ? "" : picked ? "Your file is still being read. Try again in a moment." : "Choose your resume first.");
-  const first = !picked?.parsed ? (picked ? $("file-remove") : $("choose")) : !title ? $("job-title") : !description ? $("job-description") : null;
+  const suffixes = ["", ...extraJobs().map((n) => `-${n}`)];
+  let first = null;
+  for (const suffix of suffixes) {
+    for (const [name, message] of [["job-title", "Add the job title, as the posting writes it."], ["job-description", "Paste the job description. The whole posting works best."]]) {
+      const missing = !$(name + suffix).value.trim();
+      fieldError(name + suffix, missing ? message : "");
+      if (missing) first ||= $(name + suffix);
+    }
+  }
+  if (!picked?.parsed) {
+    showError($("file-error"), picked ? "Your file is still being read. Try again in a moment." : "Add your resume as a DOCX or PDF.");
+    first ||= $("choose");
+  }
   if (first) { first.focus(); return; }
-  begin({
-    id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
-    file: picked.file, parsed: picked.parsed,
-    inputs: { job_title: title, company: $("company").value.trim(), job_description: description },
-    results: {}, stages: {}, edits: [], dropped: 0, letter: null, questions: null,
-  });
+  const jobs = suffixes.map(jobFrom);
+  if (jobs.length === 1) { begin(jobs[0]); return; }
+  busy($("submit"), "Counting\u2026", async () => {
+    try {
+      comparison = { jobs, result: await compareJobs({ resume_text: picked.parsed.text, jobs }) };
+      location.hash = "compare";
+    } catch (error) { showError($("file-error"), error.message); }
+  }).then(drawJobCount);
 });
 
 // -- running stages --------------------------------------------------------
 
-const requestBody = (target, text = target.parsed.text) => ({
-  ...target.inputs, resume_text: text, layout: target.parsed.layout, pages: target.parsed.pages,
-});
+const request = (target, text = target.parsed.text) => ({ ...target.inputs, resume_text: text, layout: target.parsed.layout, pages: target.parsed.pages });
 
-function begin(next) {
+function begin(job) {
+  const { file, parsed } = picked;
+  const next = revive({
+    id: crypto.randomUUID?.() || String(Date.now()), file, parsed, inputs: { ...job, student: $("student").checked }, results: {}, stages: {}, edits: [],
+  });
+  openCover(job.job_title);
   open(next);
-  activeTab = "edits";
-  drawAll();
   Promise.all(STAGES.map((item) => runStage(next, item))).then(() => {
     const bad = STAGES.filter((item) => next.stages[item.id].state === "failed").length;
-    if (check === next) announce(bad ? `Finished. ${bad} of ${STAGES.length} stages failed and can be retried.` : "All stages finished.");
+    const { pencil } = tally(next);
+    if (check === next) announce(bad ? `Finished, but ${plural(bad, "step")} did not work. You can try again.` : `Done. ${plural(pencil, "suggestion")} in pencil.`);
   });
+}
+
+function open(target) {
+  check = target;
+  view = null;
+  remember(target.id);
+  if (location.hash === "#resume") route(); else location.hash = "resume";
 }
 
 async function runStage(target, item) {
   const mine = target.stages[item.id] = { state: "running", since: performance.now() };
-  drawStages();
+  const changed = () => { if (check === target) view?.onStage(item.id); };
+  changed();
   for (let attempt = 0; ; attempt++) {
     try {
-      const result = await callStage(item.id, requestBody(target), item.model);
+      const result = item.id === "reading" ? await readAsParser(target.file) : await callStage(item.id, request(target), item.model);
       if (target.stages[item.id] !== mine) return;
-      Object.assign(mine, { state: "done", took: performance.now() - mine.since });
+      Object.assign(mine, { state: "done", took: performance.now() - mine.since, until: 0 });
       target.results[item.id] = result;
-      if (item.id === "suggestions") {
-        target.edits = result.suggestions.map((row) => ({ ...row, state: "pending" }));
-        target.dropped = result.dropped;
-      }
+      if (item.id === "suggestions") pencilled(target, result);
       break;
     } catch (error) {
       if (target.stages[item.id] !== mine) return;
       const wait = error.retryAfter;
       if (error.code === "busy" && attempt < AUTO_RETRIES && wait <= LONGEST_WAIT) {
         mine.until = performance.now() + wait * 1000;
-        drawStages();
-        await new Promise((resolve) => { setTimeout(resolve, wait * 1000); });
+        changed();
+        // A key of the visitor's own ends the wait early.
+        await new Promise((resolve) => { mine.wake = resolve; setTimeout(resolve, wait * 1000); });
+        if (target.stages[item.id] !== mine) return;
         mine.until = 0;
+        changed();
         continue;
       }
-      Object.assign(mine, { state: "failed", error: error.message });
+      Object.assign(mine, { state: "failed", error: error.message, code: error.code, until: 0 });
       break;
     }
   }
-  if (check === target) {
-    drawStages();
-    const uses = { ats: ["scores", "keywords"], research: ["letter"], score: ["scores"], gaps: ["gaps"], suggestions: ["edits"] };
-    uses[item.id].forEach(drawPanel);
-  }
+  changed();
   persist(target);
+}
+
+// New suggestions never replace a line someone has already written or strengthened.
+function pencilled(target, result) {
+  target.edits = target.edits.filter((edit) => edit.kind !== "suggested" || isInk(edit));
+  const taken = new Set(lines(target).filter((row) => row.edit).map((row) => row.index));
+  for (const row of result.suggestions) {
+    const edit = { ...row, id: nextId(target, "s"), kind: "suggested", state: "pending" };
+    const place = lines({ ...target, edits: [edit] }).find((item) => item.edit);
+    if (place && !taken.has(place.index)) target.edits.push(edit);
+  }
+  target.rejected = result.rejected;
 }
 
 const retry = (id) => runStage(check, STAGES.find((item) => item.id === id));
 
+function keyChanged(key) {
+  if (!key || !check) return;
+  for (const item of STAGES.filter((entry) => entry.model)) {
+    const state = check.stages[item.id];
+    if (state?.until) state.wake?.();
+    else if (state?.state === "failed") retry(item.id);
+  }
+}
+
 async function rescore() {
   const target = check;
-  const text = applyAccepted(target.parsed.text, target.edits);
+  const text = finalText(target);
+  // Lines added in ink shift the numbering, so marks are mapped back to the page.
+  const map = lines(target).flatMap((row) => [row.index, ...row.added.filter(isInk).map(() => row.index)]);
   const before = { ats: target.results.ats, score: target.results.score };
-  const [ats, score] = await Promise.allSettled([
-    callStage("ats", requestBody(target, text), false), callStage("score", requestBody(target, text), true),
-  ]);
+  const [ats, score] = await Promise.allSettled([callStage("ats", request(target, text), false), callStage("score", request(target, text), true)]);
+  if (ats.status === "rejected" || score.status === "rejected") {
+    // Old marks beside new ink would look like new marks, so say that this failed.
+    report(`Couldn\u2019t mark it again. ${(ats.reason || score.reason).message} The marks shown are from before.`);
+    return;
+  }
+  ats.value.checks.forEach((item) => { item.line = map[item.line] ?? 0; });
   target.previous = before;
+  Object.assign(target.results, { ats: ats.value, score: score.value });
   target.rescored = true;
-  const settle = (id, outcome) => {
-    if (outcome.status === "fulfilled") {
-      target.results[id] = outcome.value;
-      target.stages[id] = { state: "done", took: target.stages[id]?.took };
-    } else {
-      // A stale number would look like a new score, so show that scoring failed.
-      delete target.results[id];
-      target.stages[id] = { state: "failed", error: outcome.reason.message };
-    }
-  };
-  settle("ats", ats);
-  settle("score", score);
   persist(target);
   if (check !== target) return;
-  drawStages();
-  drawPanel("scores");
-  drawPanel("keywords");
-  selectTab("scores", true);
-  announce("Scores updated with your accepted edits.");
+  view?.onStage("ats");
+  view?.onStage("score");
+  announce(`Marked again. The file check is ${ats.value.score} out of 100.`);
 }
 
-// -- review screen ---------------------------------------------------------
+// -- the book --------------------------------------------------------------
 
-function open(next) {
-  check = next;
-  $("start").hidden = true;
-  $("review").hidden = false;
-  const { job_title: title, company } = next.inputs;
-  $("review-title").textContent = title + (company ? `, ${company}` : "");
-  $("review-sub").textContent = next.file.name;
-  scrollTo(0, 0);
-  $("review-title").focus({ preventScroll: true });
+function report(message, ...more) {
+  const box = $("report");
+  box.hidden = !message;
+  box.replaceChildren(...(message ? [el("p", { text: message }), ...more.map((item) => (typeof item === "string" ? el("p", { class: "pen-t", text: item }) : item)), button("Close", () => { report(""); focusBar(); }, "link")] : []));
 }
 
-function drawStages() {
-  if (!check) return;
-  clearInterval(ticker);
-  const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`;
-  const clocks = [];
-  $("stages").replaceChildren(...STAGES.map((item) => {
-    const now = check.stages[item.id] || {};
-    const note = el("span");
-    if (now.state === "running") {
-      clocks.push(() => {
-        note.textContent = now.until ? `Keys are busy, retrying in ${Math.max(0, Math.ceil((now.until - performance.now()) / 1000))} s`
-          : `Working, ${Math.floor((performance.now() - now.since) / 1000)} s`;
-      });
-    } else if (now.state === "done") {
-      const empty = item.id === "research" && !check.results.research?.findings.length;
-      note.textContent = empty ? "Nothing found" : now.took ? `Done in ${seconds(now.took)}` : "Done";
-    } else if (now.state === "failed") note.textContent = now.error;
-    return el("li", { class: "stage", "data-state": now.shown === now.state ? now.state : "running", id: `stage-${item.id}` }, el("b", { text: item.label }), note,
-      now.state === "failed" ? el("div", {}, el("button", { type: "button", class: "btn slim", text: "Retry", "aria-label": `Retry ${item.label}`, onclick: () => { retry(item.id); $("review-title").focus({ preventScroll: true }); } })) : "");
-  }));
-  // Set the final state a frame later, so the marker is seen being drawn once.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    for (const item of STAGES) {
-      const now = check?.stages[item.id];
-      if (now) { now.shown = now.state; $(`stage-${item.id}`)?.setAttribute("data-state", now.state); }
+const focusBar = () => ($("case").querySelector("button:last-of-type") || $("book-title")).focus({ preventScroll: true });
+const plainCopies = () => el("div", { class: "acts" }, button("Plain DOCX", (event) => download("docx", event.currentTarget)), button("Plain PDF", (event) => download("pdf", event.currentTarget)));
+
+function blanksLeft(found) {
+  report(`Fill in or take out ${plural(found.length, "blank line")} before you download. An employer should never see a gap like this.`,
+    el("ul", {}, found.map((item) => el("li", {}, item.text ? `\u201c${bare(item.text)}\u201d ` : "", item.row ? button("Go to the line", () => { report(""); if (tab !== "resume") location.hash = "resume"; setTimeout(() => view.goTo?.(item.row.index)); }, "link") : ""))));
+}
+
+async function download(kind, target) {
+  const mine = check;
+  const gaps = blankLines(mine);
+  if (gaps.length) { blanksLeft(gaps); return; }
+  const chosen = exportEdits(mine);
+  if (kind === "file" && !chosen.length) { report("Nothing is in ink yet, so your file would come back unchanged. Ink a line first."); return; }
+  await busy(target, "Preparing\u2026", async () => {
+    try {
+      if (kind !== "file") {
+        const { blob, name } = await exportDocument({ kind: "resume", format: kind, text: finalText(mine) });
+        save(blob, name);
+        report(`Downloaded ${name}, with ${plural(chosen.length, "line")} in ink.`);
+        return;
+      }
+      const { blob, name, report: outcome } = await generate(mine.file, chosen);
+      const failed = el("ul", {}, outcome.failed.map((row) => el("li", { text: `\u201c${mine.edits.find((edit) => edit.id === row.id)?.replacement || ""}\u201d ${row.reason}` })));
+      if (!outcome.applied) { report("None of your ink could be placed in this file. A plain copy includes all of it.", failed, plainCopies()); return; }
+      save(blob, name);
+      const { pencil } = tally(mine);
+      const left = pencil ? ` ${plural(pencil, "pencilled line")} stayed out.` : "";
+      if (outcome.failed.length) report(`Downloaded ${name} with ${outcome.applied} of ${chosen.length} inked lines.${left} These could not be placed without moving the rest of the page. A plain copy includes them.`, failed, plainCopies());
+      else report(`Downloaded ${name} with ${plural(outcome.applied, "line")} in ink.${left}`);
+    } catch (error) {
+      if (error.blanks) blanksLeft(error.blanks.map((blank) => ({ text: blank.line })));
+      else report(error.message);
     }
-  }));
-  const tick = () => clocks.forEach((clock) => clock());
-  tick();
-  if (clocks.length) ticker = setInterval(tick, 500);
+  });
 }
 
-$("tabs").append(...TABS.map(([id, label]) => el("button", {
-  type: "button", role: "tab", id: `tab-${id}`, "aria-controls": `panel-${id}`, text: label, onclick: () => selectTab(id),
-})));
-$("panels").append(...TABS.map(([id]) => el("div", { role: "tabpanel", id: `panel-${id}`, "aria-labelledby": `tab-${id}`, tabindex: "0", hidden: true })));
-$("tabs").addEventListener("keydown", (event) => {
-  const index = TABS.findIndex(([id]) => id === activeTab);
-  const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: TABS.length - 1 }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  selectTab(TABS[(next + TABS.length) % TABS.length][0], true);
-});
+function snapshot(target = check) {
+  const { stages, ...rest } = target;
+  const settled = Object.fromEntries(Object.entries(stages).map(([id, item]) => [id, item.state === "running"
+    ? { state: "failed", error: "This step was interrupted.", code: "interrupted" } : { state: item.state, took: item.took, error: item.error, code: item.code }]));
+  return structuredClone({ ...rest, stages: settled });
+}
+const persist = (target) => checks.put({ ...snapshot(target), savedAt: Date.now() });
 
-function selectTab(id, focus) {
-  activeTab = id;
-  for (const [name] of TABS) {
-    const on = name === id;
-    const tab = $(`tab-${name}`);
-    tab.setAttribute("aria-selected", String(on));
-    tab.tabIndex = on ? 0 : -1;
-    $(`panel-${name}`).hidden = !on;
-    if (on) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (on && focus) tab.focus();
+// Start a new label from this resume. The inked version becomes the starting file.
+async function another(row, target) {
+  await busy(target, "Preparing\u2026", async () => {
+    const chosen = exportEdits(row);
+    let file = row.file;
+    let extra = {};
+    if (chosen.length) {
+      try {
+        const made = row.parsed.editable ? await generate(row.file, chosen) : await exportDocument({ kind: "resume", format: "docx", text: finalText(row) });
+        if (made.report?.failed.length === chosen.length) throw new Error("None of the ink could be placed in it.");
+        file = new File([made.blob], made.name, { type: made.blob.type });
+        const lost = made.report?.failed.length || 0;
+        extra = { original: row.file, notes: [`This is your resume with ${plural(chosen.length - lost, "inked line")} from \u201c${row.name || jobName(row.inputs)}\u201d.${lost ? ` ${plural(lost, "line")} could not be placed in it.` : ""}`] };
+      } catch (error) {
+        extra = { notes: [`Your inked copy could not be made, so this is the original file. ${error.message}`] };
+      }
+    }
+    $("student").checked = Boolean(row.inputs.student);
+    for (const id of ["job-title", "job-description", "company"]) $(id).value = "";
+    $("more-jobs").replaceChildren();
+    drawJobCount();
+    location.hash = "";
+    await choose(file, extra);
+    $("job-title").focus();
+  });
+}
+
+const ctx = {
+  saved: () => persist(check), retry, keyChanged, rescore, download, report, focusBar, another, snapshot,
+  focusTitle: () => $("book-title").focus({ preventScroll: true }),
+  showing: () => tab === "resume",
+  drawCase: (parts) => { $("case").hidden = !parts.length; $("case").replaceChildren(...parts.filter(Boolean)); },
+  model: (name, extra) => callStage(name, { ...request(check, finalText(check)), ...extra }, true),
+  open: (row) => open(revive(structuredClone({ ...row, id: crypto.randomUUID?.() || String(Date.now()), versionId: row.id }))),
+};
+
+$("pages").append(...Object.entries(PAGES).map(([id, [label]]) => el("a", { href: `#${id}`, id: `page-${id}`, text: label })));
+
+function showBook(id) {
+  tab = id;
+  $("book-title").textContent = jobName(check.inputs);
+  $("book-sub").textContent = check.file.name + (check.inputs.student ? ". Marked as early career" : "");
+  for (const name of Object.keys(PAGES)) $(`page-${name}`).toggleAttribute("aria-current", false);
+  $(`page-${id}`).setAttribute("aria-current", "page");
+  view?.stop?.();
+  report("");
+  view = PAGES[id][1](check, ctx);
+  $("page").replaceChildren(view.node);
+  view.bar();
+}
+setInterval(() => view?.tick?.(), 500);
+
+// -- moving between cover, comparison and book -----------------------------
+
+async function route() {
+  const id = location.hash.slice(1);
+  if (id in PAGES && !check) {
+    const saved = recall() && await checks.get(recall());
+    if (saved) check = revive(saved);
   }
-  if (id === "scores") drawPanel("scores");
+  const where = id in PAGES && check ? "book" : id === "compare" && comparison ? "compare" : "cover";
+  const fresh = $(`v-${where}`).hidden;
+  for (const name of ["cover", "compare", "book"]) $(`v-${name}`).hidden = name !== where;
+  if (where === "book") showBook(id);
+  else {
+    view?.stop?.();
+    view = null;
+    tab = "";
+    if (where === "cover") drawShelf();
+    else {
+      $("v-compare").replaceChildren(comparePage(comparison.result, {
+        choose: (index) => { const job = comparison.jobs[index]; if (picked?.parsed) begin(job); else location.hash = ""; }, back: () => { location.hash = ""; },
+      }));
+    }
+  }
+  if (fresh || where === "compare") {
+    scrollTo(0, 0);
+    ({ book: $("book-title"), compare: $("v-compare").querySelector("h2"), cover: $("main") })[where].focus({ preventScroll: true });
+  } else if (where === "book") {
+    const top = document.querySelector(".book-head").getBoundingClientRect().top;
+    if (top < 0) scrollBy(0, top);
+  }
 }
+addEventListener("hashchange", route);
 
-function drawPanel(id) {
-  if (!check) return;
-  const target = check;
-  const changed = () => { target.rescored = false; persist(target); };
-  const views = {
-    edits() {
-      const now = target.stages.suggestions;
-      if (target.results.suggestions) return renderEdits(target, { changed, rescore });
-      if (now?.state !== "failed") return el("p", { class: "waiting", text: "Suggested edits will appear here when this stage finishes. The other tabs fill in as their stages finish." });
-      return el("div", { class: "notice alert" }, el("p", { text: now.error }), el("button", { type: "button", class: "btn slim", text: "Try again", onclick: () => retry("suggestions") }));
-    },
-    scores: () => renderScores(target, retry),
-    keywords: () => renderKeywords(target, retry),
-    gaps: () => renderGaps(target, retry),
-    letter: () => renderLetter(target, tones, { changed: () => persist(target), write: async (tone) => {
-      target.letter = await callStage("cover-letter", {
-        ...requestBody(target, applyAccepted(target.parsed.text, target.edits)), tone, research: target.results.research?.findings || [],
-      }, true);
-      persist(target);
-      if (check === target) { drawPanel("letter"); announce("Cover letter written."); $("panel-letter").focus({ preventScroll: true }); }
-    } }),
-    interview: () => renderInterview(target, { write: async () => {
-      target.questions = (await callStage("interview", requestBody(target, applyAccepted(target.parsed.text, target.edits)), true)).questions;
-      persist(target);
-      if (check === target) { drawPanel("interview"); announce("Interview questions written."); $("panel-interview").focus({ preventScroll: true }); }
-    } }),
-  };
-  $(`panel-${id}`).replaceChildren(views[id]());
+// -- the shelf: last check, versions, past checks --------------------------
+
+async function drawShelf() {
+  const [past, kept] = await Promise.all([checks.list(), versions.list()]);
+  const [last, ...older] = past.map(revive);
+  $("shelf").hidden = !past.length && !kept.length;
+  $("resume-last").hidden = !last;
+  $("saved").hidden = !kept.length;
+  $("past").hidden = !older.length;
+  const describe = (row) => { const { pencil, ink } = tally(row); return `${row.file.name}. ${ink} in ink, ${pencil} in pencil. ${when(row.savedAt)}.`; };
+  const forget = (row) => button("Delete", async () => {
+    await checks.remove(row.id);
+    if (check?.id === row.id) { check = null; remember(""); }
+    await drawShelf();
+    announce("Deleted from this browser.");
+    ($("shelf").querySelector("button") || $("main")).focus({ preventScroll: true });
+  }, "btn lead", { "aria-label": `Delete ${jobName(row.inputs)}` });
+  const reopen = (row) => () => open(check?.id === row.id ? check : row);
+  if (last) {
+    $("resume-last").replaceChildren(el("h2", { text: "Pick up where you left off" }), el("ul", { class: "ruled" }, el("li", {},
+      el("div", { class: "name" }, el("b", { text: jobName(last.inputs) }), el("span", { text: describe(last) })), button("Carry on", reopen(last), "btn pen"), forget(last))),
+    el("p", { class: "hint", text: "Kept in this browser only. Deleting it here removes it for good." }));
+  }
+  if (kept.length) $("saved").replaceChildren(el("h2", { text: "Your versions" }), versionList(kept.map((row) => ({ ...revive(row), name: row.name })), { open: ctx.open, another }, drawShelf));
+  if (older.length) {
+    $("past").replaceChildren(el("h2", { text: "Past checks" }), el("ul", { class: "ruled" }, older.map((row) => el("li", {},
+      el("div", { class: "name" }, el("b", { text: jobName(row.inputs) }), el("span", { text: describe(row) })), button("Open", reopen(row), "btn", { "aria-label": `Open ${jobName(row.inputs)}` }), forget(row)))),
+    el("div", { class: "acts" }, button("Delete every check", async () => {
+      if (!confirm("Delete every past check from this browser? Your named versions stay.")) return;
+      await checks.clear();
+      check = null;
+      remember("");
+      await drawShelf();
+      announce("All past checks deleted.");
+      $("main").focus({ preventScroll: true });
+    }, "link")));
+  }
 }
-
-function drawAll() {
-  drawStages();
-  TABS.forEach(([id]) => drawPanel(id));
-  selectTab(activeTab);
-}
-
-$("restart").addEventListener("click", () => {
-  check = null;
-  clearInterval(ticker);
-  $("review").hidden = true;
-  $("start").hidden = false;
-  drawHistory();
-  scrollTo(0, 0);
-  $("main").focus({ preventScroll: true });
-});
-
-// -- history ---------------------------------------------------------------
-
-function persist(target) {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const stages = Object.fromEntries(Object.entries(target.stages).map(([id, item]) => [id,
-      item.state === "running" ? { state: "failed", error: "This stage was interrupted." } : { state: item.state, took: item.took, error: item.error }]));
-    store.put({ ...target, stages, savedAt: Date.now() });
-  }, 300);
-}
-
-async function drawHistory() {
-  const rows = await store.list();
-  $("history").hidden = $("history-clear").hidden = !rows.length;
-  $("history-empty").hidden = Boolean(rows.length);
-  $("history").replaceChildren(...rows.map((row) => {
-    const name = row.inputs.job_title + (row.inputs.company ? `, ${row.inputs.company}` : "");
-    const when = new Date(row.savedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    return el("li", {},
-      el("button", { type: "button", onclick: () => { open(row); activeTab = "edits"; drawAll(); } },
-        el("span", { text: name }), el("span", { class: "small soft", text: `${row.file.name}, ${when}` })),
-      el("button", { type: "button", class: "btn slim", text: "Delete", "aria-label": `Delete ${name}`, onclick: async () => {
-        await store.remove(row.id);
-        await drawHistory();
-        announce("Deleted.");
-        ($("history").querySelector("button") || $("main")).focus();
-      } }));
-  }));
-}
-
-$("history-clear").addEventListener("click", async () => {
-  if (!confirm("Delete every past check from this browser?")) return;
-  await store.clear();
-  await drawHistory();
-  announce("All past checks deleted.");
-  $("main").focus({ preventScroll: true });
-});
-
-// -- own key and pool state ------------------------------------------------
-
-function drawKey(message) {
-  const key = sessionKey.get();
-  $("session-key-clear").hidden = !key;
-  $("session-key-state").textContent = message || (key ? `Using your key ending in ${key.slice(-4)}.` : "");
-  if (key) $("own-key").open = true;
-}
-$("session-key-save").addEventListener("click", () => {
-  const value = $("session-key").value.trim();
-  if (!/^gsk_[A-Za-z0-9]{40,80}$/.test(value)) { drawKey("That does not look like a Groq key. They start with gsk_."); announce($("session-key-state").textContent); return; }
-  try { sessionKey.set(value); } catch { drawKey("This browser is blocking session storage, so the key cannot be kept."); return; }
-  $("session-key").value = "";
-  drawKey();
-  drawPool();
-  announce($("session-key-state").textContent);
-});
-$("session-key-clear").addEventListener("click", () => { sessionKey.clear(); drawKey("Key forgotten."); drawPool(); $("session-key").focus(); });
 
 async function drawPool() {
-  const line = $("pool-line");
-  if (sessionKey.get()) { line.textContent = "Using your own Groq key."; return; }
+  const box = $("shared-limit");
+  if (sessionKey.get()) { box.hidden = false; box.replaceChildren(ownKey({ changed: drawPool })); return; }
   try {
     const { status } = await get("/api/pool/health");
-    line.textContent = {
-      ready: "", busy: "Every shared key is resting right now. You can start, but expect a wait.",
-      empty: "There are no shared keys at the moment. Tracking checks still work. Add your own key below for the rest.",
-    }[status];
-  } catch { line.textContent = ""; }
+    box.hidden = status === "ready";
+    if (status !== "ready") {
+      box.replaceChildren(el("p", {}, el("b", { text: "The shared limit is reached. " }), "The marks, the parser\u2019s reading and job comparison still work. For edits, wait a little or use your own key."), ownKey({ changed: drawPool }));
+    }
+  } catch { box.hidden = true; }
 }
 
-drawKey();
+// The title from a link is in the field now, so take it out of the address: it should not be
+// shared again by accident or come back on reload.
+if (location.search) history.replaceState(null, "", location.pathname + location.hash);
+drawJobCount();
 drawPool();
-drawHistory();
+route();

@@ -19,6 +19,10 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+def _flag(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass(frozen=True)
 class Settings:
     groq_api_key: str = ""
@@ -33,6 +37,9 @@ class Settings:
     redis_url: str = ""
     redis_token: str = ""
     key_encryption_secret: str = ""
+    # Off by default: Groq's Acceptable Use Policy forbids going beyond rate limits
+    # by "orchestrating usage between multiple organizations".
+    donations_enabled: bool = False
     production: bool = False
     on_vercel: bool = False
 
@@ -62,6 +69,7 @@ class Settings:
             redis_url=(env("UPSTASH_REDIS_REST_URL", "") or env("KV_REST_API_URL", "")).strip().rstrip("/"),
             redis_token=(env("UPSTASH_REDIS_REST_TOKEN", "") or env("KV_REST_API_TOKEN", "")).strip(),
             key_encryption_secret=env("KEY_ENCRYPTION_SECRET", ""),
+            donations_enabled=_flag("DONATIONS_ENABLED"),
             # Every Vercel deployment runs on several instances, so in-memory
             # storage is never good enough there, previews included.
             production=on_vercel or env("APP_ENV", "").lower() == "production",
@@ -77,6 +85,8 @@ class Settings:
     @property
     def donations_blocked_reason(self) -> str:
         """Why donations are off, or an empty string when they can be accepted."""
+        if not self.donations_enabled:
+            return "This site does not take donated keys."
         if self.key_encryption_secret and len(self.key_encryption_secret) < MIN_SECRET_LENGTH:
             return f"KEY_ENCRYPTION_SECRET must be at least {MIN_SECRET_LENGTH} characters."
         if not self.production:

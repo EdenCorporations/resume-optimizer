@@ -266,6 +266,10 @@ class PdfEditor:
             return False, "Editing here would have disturbed other text, so it was left alone."
         return False, "This text was not found in the PDF."
 
+    def insert_after(self, anchor: str, text: str) -> tuple[bool, str]:
+        """A PDF has no flow: a new line would have to push everything below it down."""
+        return False, "A PDF has no room for a new line without moving the rest of the page."
+
     def _rewrite(self, view: _Page, span: tuple[int, int], replacement: str, embedded: bool) -> str:
         start, end = span
         changes = word_changes(re.sub(r"[\t\n]", " ", view.text[start:end]), replacement)
