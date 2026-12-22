@@ -45,12 +45,15 @@
         <p class="err" id="donate-error" hidden></p>
         <button type="submit" class="btn pen" id="donate-submit">Test and lend this key</button>
       </form>
-      <p id="lent" hidden><b id="lent-title"></b> <span id="lent-state"></span> Keep the stub. It is the only way to return the key from this page.</p>
+      <p id="lent" hidden><b id="lent-title"></b> <span id="lent-state"></span> Save the stub before you leave. You need it to return the key.</p>
     </div>
     <div class="stub" id="stub">
       <h2 id="stub-title" tabindex="-1">Your stub</h2>
       <p class="token blank" id="token">Your removal token is printed here once the key passes its test. It is shown once.</p>
-      <button type="button" class="btn pen" id="copy-token" hidden>Copy token</button>
+      <div class="acts">
+        <button type="button" class="btn pen" id="copy-token" hidden>Copy token</button>
+        <button type="button" class="btn" id="save-token" hidden>Download stub</button>
+      </div>
     </div>
   </div>
   {% endif %}
@@ -103,7 +106,7 @@
     {% if not donations %}<p>We no longer take keys and don’t use the ones we have. Your removal token still deletes yours.</p>{% endif %}
     <label for="removal-token">Removal token</label>
     <input type="text" id="removal-token" autocomplete="off" spellcheck="false" aria-describedby="remove-hint remove-result">
-    <p id="remove-hint">Starts with remove_. If you lost it, revoke the key where you made it instead.</p>
+    <p id="remove-hint">Starts with remove_. {{ "Lost it? Lend the same key again above and you get a new one. The old one stops working." if donations else "If you lost it, revoke the key where you made it instead." }}</p>
     <p id="remove-result" class="result" hidden></p>
     <button type="submit" class="btn">{{ "Return this key" if donations else "Delete this key" }}</button>
   </form>

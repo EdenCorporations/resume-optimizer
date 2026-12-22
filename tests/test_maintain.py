@@ -447,7 +447,9 @@ def test_keys_lent_before_there_were_other_providers_still_work(client, network,
     for _ in range(4):
         assert client.post("/api/stage/score", json=body).status_code == 200
     assert {used for used, _ in network.calls} == {key, OWNER} and {model for _, model in network.calls} == {models.GROQ_TEXT_DEFAULT[0]}
-    assert client.post("/api/keys/donate", json={"key": key, "consent": True}).get_json()["error"]["code"] == "duplicate"
+    renewed = client.post("/api/keys/donate", json={"key": key, "consent": True}).get_json()
+    assert renewed["renewed"] is True and client.post("/api/keys/remove", json={"token": token}).status_code == 404
+    token = renewed["removal_token"]
     assert client.get("/api/pool/health").get_json()["providers"] == ["Groq"]
     assert client.post("/api/keys/remove", json={"token": token}).get_json() == {"last4": key[-4:], "provider": "Groq"}
     assert not network.redis._data["ro:keys"] and not network.redis._data["ro:fingerprints"] and not network.redis._data["ro:removals"]

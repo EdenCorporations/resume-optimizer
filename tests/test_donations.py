@@ -25,7 +25,7 @@ def test_donate_then_remove(client, network):
     response = donate(client)
     assert response.status_code == 201
     result = response.get_json()
-    assert result == {"last4": KEY[-4:], "removal_token": result["removal_token"], "provider": "Groq", "cap": 0, "state": "ready"}
+    assert result == {"last4": KEY[-4:], "removal_token": result["removal_token"], "provider": "Groq", "cap": 0, "state": "ready", "renewed": False}
     assert network.key_checks == [KEY], "the key must be tested against Groq"
     assert client.get("/api/pool/health").get_json()["keys_active"] == 2
 
@@ -59,9 +59,24 @@ def test_key_groq_does_not_accept_is_not_saved(client, network, status, code):
     assert "ro:keys" not in network.redis._data or not network.redis._data["ro:keys"]
 
 
-def test_duplicates_are_rejected(client):
-    assert donate(client).status_code == 201
-    assert donate(client).get_json()["error"]["code"] == "duplicate"
+def test_lending_the_same_key_again_replaces_a_lost_token(client, network):
+    first = donate(client).get_json()
+    again = donate(client)
+    assert again.status_code == 201 and again.get_json()["renewed"] is True and first["renewed"] is False
+    assert len(network.redis._data["ro:keys"]) == len(network.redis._data["ro:removals"]) == 1
+    remove = lambda token: client.post("/api/keys/remove", json={"token": token}).status_code
+    assert remove(first["removal_token"]) == 404, "the lost token stops working"
+    assert remove(again.get_json()["removal_token"]) == 200
+    assert not network.redis._data["ro:keys"] and not network.redis._data["ro:removals"]
+
+
+def test_a_new_token_leaves_other_donors_alone(client):
+    other = donate(client, KEY[:-1] + ("a" if KEY[-1] != "a" else "b")).get_json()["removal_token"]
+    donate(client), donate(client)
+    assert client.post("/api/keys/remove", json={"token": other}).status_code == 200
+
+
+def test_the_owners_key_cannot_be_lent(client):
     assert donate(client, OWNER).get_json()["error"]["code"] == "duplicate"
 
 
@@ -70,7 +85,7 @@ def test_quarantined_key_can_be_reactivated(client, network):
     key_id = next(iter(network.redis._data["ro:keys"]))
     network.redis.execute("HSET", "ro:quarantine", key_id, 1)
     assert client.get("/api/pool/health").get_json()["keys_paused"] == 1
-    assert donate(client).get_json()["error"]["code"] == "reactivated"
+    assert donate(client).get_json()["renewed"] is True
     assert client.get("/api/pool/health").get_json()["keys_paused"] == 0
 
 

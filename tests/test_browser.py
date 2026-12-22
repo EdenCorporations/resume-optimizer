@@ -659,6 +659,9 @@ def test_a_key_that_bills_shows_its_costs_before_it_is_taken(visit, width):
         page.click("#donate-submit")
         expect(page.locator("#lent")).to_contain_text("The OpenAI key ending in Zz9p is on loan.")
         expect(page.locator("#pool")).to_contain_text("2 keys on loan from 2 companies")
+        with page.expect_download() as saved:
+            page.click("#save-token")
+        assert page.locator("#token").text_content() in open(saved.value.path()).read()
         page.fill("#removal-token", page.locator("#token").text_content())
         page.get_by_role("button", name="Return this key").click()
         expect(page.locator("#remove-result")).to_contain_text("Revoke it at OpenAI too")

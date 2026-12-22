@@ -66,18 +66,23 @@ $("donate-form")?.addEventListener("submit", (event) => {
     if (!$("daily-limit").checkValidity()) { fail(`The daily limit must be a whole number from 1 to ${$("daily-limit").max}.`, $("daily-limit")); return; }
     if (!$("consent").checked) { fail("Tick the box to agree before lending a key.", $("consent")); return; }
     try {
-      const { last4, removal_token: token, provider, state } = await post("/api/keys/donate", {
+      const { last4, removal_token: token, provider, state, renewed } = await post("/api/keys/donate", {
         key, provider: lender.id, consent: true, billing_ok: lender.bills, daily_limit: $("daily-limit").value ? Number($("daily-limit").value) : null,
       });
       $("donate-form").reset();
       $("donate-form").hidden = true;
-      $("lent-title").textContent = `The ${provider} key ending in ${last4} is on loan.`;
+      $("lent-title").textContent = renewed
+        ? `The ${provider} key ending in ${last4} was already on loan. Here is a new stub. Any older one has stopped working.`
+        : `The ${provider} key ending in ${last4} is on loan.`;
       $("lent-state").textContent = STATES[state] || "";
       $("lent").hidden = false;
       $("token").textContent = token;
       $("token").translate = false;
       $("token").classList.remove("blank");
       $("copy-token").hidden = false;
+      $("save-token").hidden = false;
+      stub = `Resume Optimizer loan stub\n${provider} key ending in ${last4}\n\nRemoval token: ${token}\n\nTo return the key, enter this token at ${location.origin}/keys\n`;
+      unsaved = true;
       $("stub-title").textContent = "Keep this stub";
       $("stub").classList.add("torn");
       $("stub-title").focus({ preventScroll: true });
@@ -87,7 +92,21 @@ $("donate-form")?.addEventListener("submit", (event) => {
   });
 });
 
-$("copy-token")?.addEventListener("click", (event) => copy($("token").textContent, event.currentTarget));
+// The token is shown once, so the browser asks before the page closes on an unsaved one.
+let unsaved = false;
+let stub = "";
+window.addEventListener("beforeunload", (event) => { if (unsaved) event.preventDefault(); });
+$("copy-token")?.addEventListener("click", async (event) => {
+  const target = event.currentTarget;
+  await copy($("token").textContent, target);
+  if (target.textContent === "Copied") unsaved = false;
+});
+$("save-token")?.addEventListener("click", () => {
+  const link = el("a", { href: URL.createObjectURL(new Blob([stub], { type: "text/plain" })), download: "loan-stub.txt" });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  unsaved = false;
+});
 
 $("remove-form").addEventListener("submit", async (event) => {
   event.preventDefault();

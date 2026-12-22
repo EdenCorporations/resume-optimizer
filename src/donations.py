@@ -96,7 +96,9 @@ class Donations:
         limit = _cap(cap, provider)
         if provider.bills and billing_ok is not True:
             raise DonationError("billing_notice", f"{provider.name} can charge you for this. {provider.cost_note} Check the daily limit, then press the button again.", 409)
-        if int(self._store.execute("HLEN", keypool.KEYS)) >= self._max_keys:
+        known = self._store.execute("HGET", keypool.FINGERPRINTS, self._vault.fingerprint(api_key))
+        renewed = bool(known and self._store.execute("HGET", keypool.KEYS, known))
+        if not renewed and int(self._store.execute("HLEN", keypool.KEYS)) >= self._max_keys:
             raise DonationError("pool_full", "The pool is full right now. Thank you for offering.", 409)
 
         try:
@@ -106,29 +108,16 @@ class Donations:
         if not any(provider.usable(model) for model in found):
             raise DonationError("key_no_models", f"This key works, but it cannot use any {provider.name} model that is cheap and able enough for this app.")
 
-        duplicate = DonationError("duplicate", "This key is already in the pool.", 409)
         if api_key == self._owner_key:
-            raise duplicate
+            raise DonationError("duplicate", "This key is already in the pool.", 409)
 
         fingerprint = self._vault.fingerprint(api_key)
         key_id = f"{provider.id}-{secrets.token_hex(8)}"
         if not int(self._store.execute("HSETNX", keypool.FINGERPRINTS, fingerprint, key_id)):
-            existing = self._store.execute("HGET", keypool.FINGERPRINTS, fingerprint)
-            record, paused = self._store.pipeline([
-                ["HGET", keypool.KEYS, existing],
-                ["HGET", keypool.QUARANTINE, existing],
-            ])
-            if record and paused:
-                # The provider accepts it again, so lift the pause. The first token still works.
-                self._store.execute("HDEL", keypool.QUARANTINE, existing)
-                raise DonationError(
-                    "reactivated",
-                    "This key was already in the pool but paused. It is active again, "
-                    "and your original removal token still works.", 409,
-                )
-            if record:
-                raise duplicate
-            key_id = existing or key_id  # an earlier donation failed halfway: finish it
+            # Already lent, or an earlier try failed halfway. Whoever holds the key may have a new token.
+            key_id = self._store.execute("HGET", keypool.FINGERPRINTS, fingerprint) or key_id
+        listed = self._store.execute("HGETALL", keypool.REMOVALS) or []
+        old_tokens = [name for name, owner in zip(listed[::2], listed[1::2]) if owner == key_id]
 
         token = new_removal_token()
         token_hash = self._vault.token_hash(token)
@@ -143,7 +132,9 @@ class Donations:
         self._store.pipeline([
             ["HSET", keypool.KEYS, key_id, json.dumps(record)],
             ["HSET", keypool.FINGERPRINTS, fingerprint, key_id],
+            *([["HDEL", keypool.REMOVALS, *old_tokens]] if old_tokens else []),
             ["HSET", keypool.REMOVALS, token_hash, key_id],
+            ["HDEL", keypool.QUARANTINE, key_id],   # the provider has just accepted it
         ], atomic=True)
         logger.info("Accepted a lent %s key as %s", provider.name, key_id)
         # The key is saved, so from here on the donor must get their token whatever happens.
@@ -152,7 +143,7 @@ class Donations:
         except Exception as exc:  # noqa: BLE001
             logger.error("Could not prepare a new key: %s", type(exc).__name__)
             state = "waiting"
-        return {"last4": record["last4"], "removal_token": token, "provider": provider.name, "cap": limit, "state": state}
+        return {"last4": record["last4"], "removal_token": token, "provider": provider.name, "cap": limit, "state": state, "renewed": renewed}
 
     @staticmethod
     def _refusal(provider: Provider, reason: str) -> DonationError:
