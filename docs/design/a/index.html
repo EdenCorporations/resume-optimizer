@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Threads: ATS Friendly Resumes (direction A, prototype)</title>
+<meta name="theme-color" content="#12382f">
+<style>
+@font-face{font-family:Commissioner;src:url(fonts/commissioner.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{
+  --felt:#12382f;--felt-deep:#0b2720;--felt-line:#2c5a4d;
+  --sheet:#ecf3ed;--sheet-dim:#dbe7de;--ink:#0f261f;--ink-soft:#456057;
+  --on-felt:#eaf4ee;--on-felt-soft:#aecbbf;
+  --thread:#ffb930;--loose:#ff9f8a;--own:#ffffff;
+  --out:cubic-bezier(.23,1,.32,1);
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;scroll-padding:80px 0 120px}
+body{margin:0;background:var(--felt);color:var(--on-felt);font:400 1rem/1.5 Commissioner,system-ui,sans-serif;font-variation-settings:"FLAR" 20;-webkit-tap-highlight-color:transparent}
+h1,h2,h3{font-variation-settings:"FLAR" 100;line-height:1.08;margin:0;text-wrap:balance;font-weight:560;letter-spacing:-.012em}
+p{margin:0;text-wrap:pretty}
+a{color:inherit}
+button,input,textarea{font:inherit;color:inherit;font-variation-settings:inherit}
+button{touch-action:manipulation;cursor:pointer}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:focus-visible{outline:3px solid var(--thread);outline-offset:3px;border-radius:4px}
+.sheet :focus-visible{outline-color:#0b5c45}
+[tabindex="-1"]:focus-visible{outline:0}
+.skip{position:absolute;left:12px;top:-60px;background:var(--thread);color:var(--ink);padding:10px 16px;z-index:20}
+.skip:focus{top:12px}
+
+.top{display:flex;align-items:center;gap:8px 28px;flex-wrap:wrap;padding:14px clamp(16px,3vw,40px);max-width:1440px;margin:auto}
+.top strong{font-weight:640;font-variation-settings:"FLAR" 100;font-size:1.06rem;margin-right:auto}
+.top nav{display:flex;gap:4px}
+.top nav a{padding:10px 12px;text-decoration:none;border-radius:6px;min-height:44px;display:flex;align-items:center}
+.top nav a[aria-current]{text-decoration:underline;text-decoration-color:var(--thread);text-decoration-thickness:3px;text-underline-offset:7px}
+@media(hover:hover){.top nav a:hover{background:var(--felt-deep)}}
+.sample{background:var(--felt-deep);color:var(--on-felt-soft);padding:8px clamp(16px,3vw,40px);font-size:.875rem;text-align:center}
+
+main{max-width:1440px;margin:auto;padding:0 clamp(16px,3vw,40px) 140px}
+.btn{white-space:nowrap;min-height:46px;padding:10px 18px;border-radius:8px;border:1.5px solid currentColor;background:transparent;font-weight:560;transition:transform 140ms var(--out),background-color 140ms}
+.btn:active{transform:scale(.97)}
+.btn.go{background:var(--thread);border-color:var(--thread);color:#241700}
+.sheet .btn.go{background:var(--ink);border-color:var(--ink);color:#fff}
+@media(hover:hover){.btn:hover{background:rgba(127,160,146,.22)}.btn.go:hover{background:#ffcb62}.sheet .btn.go:hover{background:#1c4538}}
+.link{border:0;background:none;padding:10px 2px;min-height:44px;text-decoration:underline;text-underline-offset:4px;font-weight:540}
+
+/* start */
+.start-head{padding:clamp(28px,5vw,64px) 0 clamp(24px,3vw,40px)}
+.start-head h1{font-size:clamp(2.5rem,6.2vw,5.2rem);max-width:15ch}
+.start-sub{max-width:52ch;color:var(--on-felt-soft);font-size:1.1rem;margin:-8px 0 32px}
+.pair{display:grid;grid-template-columns:minmax(0,5fr) minmax(120px,3fr) minmax(0,5fr);position:relative}
+.sheet{background:var(--sheet);color:var(--ink);border-radius:3px;position:relative}
+.pair .sheet{padding:26px}
+.pair .sheet h2{font-size:1.45rem;margin-bottom:16px}
+.field label{display:block;font-weight:560;margin-bottom:6px}
+.field+.field{margin-top:16px}
+input[type=text],input[type=password],textarea{width:100%;border:1.5px solid #6d877d;background:#fff;border-radius:6px;padding:11px 12px;color:var(--ink)}
+textarea{resize:vertical;min-height:170px;display:block}
+.hint{font-size:.9rem;color:var(--ink-soft);margin-top:6px}
+.err{color:#a02412;font-weight:560;margin-top:6px;font-size:.95rem}
+.drop{border:1.5px dashed #6d877d;border-radius:6px;padding:34px 18px;text-align:center;background:#f7faf7}
+.drop.over{background:#fff3d8;border-style:solid}
+.drop .hint{margin-top:12px}
+.got{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1.5px solid #b8ccc0;padding-bottom:6px}
+.got strong{overflow-wrap:anywhere}
+.peek{white-space:pre-line;font-size:.9rem;max-height:200px;overflow:auto;margin-top:14px;padding-right:8px}
+.gap{position:relative;min-height:130px}
+.gap svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.gap .btn{position:absolute;left:50%;top:64%;transform:translateX(-50%);white-space:nowrap}
+.gap .btn:active{transform:translateX(-50%) scale(.97)}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px 56px;margin-top:72px;color:var(--on-felt-soft)}
+.facts h2{font-size:1.25rem;color:var(--on-felt);margin-bottom:8px}
+
+/* review */
+.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 48px;align-items:end;padding:30px 0 26px}
+.head h1{font-size:clamp(2rem,4vw,3.3rem)}
+.head p{color:var(--on-felt-soft);margin-top:10px;max-width:60ch}
+.key{display:flex;gap:26px;list-style:none;margin:0;padding:0}
+.key li{width:112px}
+.key svg{display:block;width:112px;height:40px;overflow:visible}
+.key b{font-weight:640;font-size:1.05rem;font-variant-numeric:tabular-nums}
+.key small{display:block;font-size:.875rem;line-height:1.3;color:var(--on-felt-soft)}
+.work{border-top:1.5px solid var(--felt-line);border-bottom:1.5px solid var(--felt-line);padding:16px 0;margin-bottom:26px}
+.work h2{font-size:1.15rem;font-variant-numeric:tabular-nums}
+.work ol{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px 24px}
+.work li{font-size:.93rem;line-height:1.35;color:var(--on-felt-soft);padding-top:13px;position:relative}
+.work li::before,.work li::after{content:"";position:absolute;left:0;top:0;height:3px;width:100%;background:var(--felt-line)}
+.work li::after{background:var(--thread);transform:scaleX(0);transform-origin:left;transition:transform 420ms var(--out)}
+.work li.done::after{transform:none}
+.work li.now::after{transform:scaleX(.08);width:100%;animation:shuttle 1.5s cubic-bezier(.77,0,.175,1) infinite alternate}
+@keyframes shuttle{to{transform:translateX(92%) scaleX(.08)}}
+.work li b{display:block;color:var(--on-felt);font-weight:560}
+.work li span{display:block}
+
+.board{display:grid;grid-template-columns:minmax(0,370px) minmax(110px,1fr) minmax(0,590px);position:relative;align-items:start}
+#lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2;will-change:transform}
+#lines path,.key path,.gap path,.mini path{fill:none;stroke:var(--thread);stroke-width:2;stroke-linecap:round}
+#lines g{transition:opacity 200ms}
+#lines g.tight path,.key .t path{stroke-width:3.5}
+#lines g.loose path,.key .l path,.mini.loose path{stroke:var(--loose)}
+#lines g.own path{stroke:var(--own);stroke-width:3.5}
+#lines.sel g:not(.on){opacity:.28}
+#lines g.on path{stroke-width:4}
+#lines circle,.key circle{r:4.5px;fill:var(--felt);stroke:var(--thread);stroke-width:2.5}
+#lines g.loose circle,.key .l circle{stroke:var(--loose)}
+#lines g.own circle{stroke:var(--own)}
+.col-title{font-size:1.2rem;padding:18px 20px 12px}
+.reqs{list-style:none;margin:0;padding:0 0 8px}
+.req>button{display:block;width:100%;text-align:left;border:0;background:none;padding:12px 20px;min-height:44px;line-height:1.4;border-radius:0}
+.req>button:focus-visible{outline-offset:-3px}
+.req{border-top:1.5px solid var(--sheet-dim)}
+.req.on{background:#fff}
+.req .state{display:block;font-size:.875rem;color:var(--ink-soft);margin-top:3px;font-weight:540}
+.req .state i{font-style:normal;color:#8f2e1a}
+.req.cut .txt{text-decoration:line-through;color:var(--ink-soft)}
+@media(hover:hover){.req>button:hover{background:#fff}}
+.nice{padding:14px 20px 8px;font-weight:600;border-top:1.5px solid var(--sheet-dim)}
+.ask{padding:2px 20px 18px}
+.ask p{margin-bottom:12px}
+
+.doc{padding:0 0 22px}
+.doc .who{padding:22px 28px 0}
+.doc .who b{font-size:1.5rem;font-weight:640;font-variation-settings:"FLAR" 100}
+.doc .who p{font-size:.9rem;color:var(--ink-soft);overflow-wrap:anywhere}
+.doc h3{font-size:1.02rem;padding:16px 28px 2px;font-weight:660}
+.role{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 28px 2px;font-size:.95rem}
+.role span{color:var(--ink-soft)}
+.ln{padding:5px 28px 5px 44px;position:relative;line-height:1.45}
+.ln.plain{padding-left:28px}
+.ln:not(.plain)::before{content:"";position:absolute;left:30px;top:15px;width:5px;height:5px;border-radius:50%;background:var(--ink)}
+.ln.on{background:#fff;padding-top:14px;padding-bottom:18px}
+.ln.on:not(.plain)::before{top:24px}
+.ln .open{border:0;background:none;padding:0;text-align:left;display:inline;text-decoration:underline;text-decoration-color:#c98500;text-decoration-thickness:2px;text-underline-offset:5px;line-height:1.6}
+.ln .set{font-size:.875rem;color:var(--ink-soft);display:flex;gap:4px 14px;align-items:center;flex-wrap:wrap}
+.ln .set .link{padding:4px 0;font-size:.9rem;min-height:32px}
+del{color:#8f2e1a;text-decoration-thickness:1.5px}
+ins{text-decoration:none;background:#ffdf9a;border-radius:3px;padding:1px 3px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.why{display:grid;gap:8px;margin:12px 0 14px;font-size:.95rem}
+.why b{font-weight:620}
+.acts{display:flex;gap:10px;flex-wrap:wrap}
+.edit textarea,.ask textarea{min-height:92px;margin:6px 0 12px}
+
+.explain{margin-top:64px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:48px 72px}
+.explain h2{font-size:1.7rem;margin-bottom:8px}
+.explain>section>p{color:var(--on-felt-soft);max-width:58ch}
+.explain dl{margin:18px 0 0}
+.explain details{border-top:1.5px solid var(--felt-line)}
+.explain details:last-of-type{border-bottom:1.5px solid var(--felt-line)}
+.explain summary{display:flex;justify-content:space-between;gap:16px;min-height:52px;align-items:center;cursor:pointer;font-weight:560;list-style:none}
+.explain summary::-webkit-details-marker{display:none}
+.explain summary::before{content:"+";width:1em;font-weight:500;color:var(--thread)}
+.explain details[open] summary::before{content:"\2212"}
+.explain summary span:first-of-type{flex:1}
+.explain summary output,.explain summary span:last-child{font-variant-numeric:tabular-nums}
+.explain details div{padding:0 0 18px 1.9em;color:var(--on-felt-soft);display:grid;gap:8px;max-width:60ch}
+.explain q{color:var(--on-felt)}
+.tossed{list-style:none;padding:0;margin:18px 0 0}
+.tossed li{padding:14px 0;border-top:1.5px solid var(--felt-line)}
+.tossed b{display:block;font-weight:600;color:var(--loose)}
+
+.dock{position:fixed;left:0;right:0;bottom:0;background:var(--felt-deep);z-index:10;padding:10px clamp(16px,3vw,40px) calc(10px + env(safe-area-inset-bottom))}
+.dock div{max-width:1360px;margin:auto;display:flex;gap:10px 14px;align-items:center}
+.dock p{margin-right:auto;font-size:.95rem;line-height:1.3}
+
+/* keys */
+.keys-head{padding:clamp(28px,5vw,60px) 0 0;max-width:900px}
+.keys-head h1{font-size:clamp(2.4rem,5.4vw,4.6rem)}
+.keys-head p{margin-top:16px;color:var(--on-felt-soft);font-size:1.1rem;max-width:56ch}
+.rope{margin:34px calc(-1*clamp(16px,3vw,40px)) 6px;overflow:hidden}
+.rope svg{display:block;width:100%;height:150px}
+.rope path{fill:none;stroke-width:7;stroke-linecap:round}
+.rope-cap{color:var(--on-felt-soft);font-size:.95rem}
+.keys{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,520px);gap:40px 80px;margin-top:44px;align-items:start}
+.path{list-style:none;margin:20px 0 0;padding:0;position:relative}
+.path::before{content:"";position:absolute;left:8px;top:12px;bottom:30px;width:3px;background:var(--thread)}
+.path li{padding:0 0 24px 40px;position:relative;max-width:58ch;color:var(--on-felt-soft)}
+.path li::before{content:"";position:absolute;left:1px;top:5px;width:17px;height:17px;border-radius:50%;background:var(--felt);border:3px solid var(--thread)}
+.path b{display:block;color:var(--on-felt);font-weight:600;font-size:1.08rem}
+.keys h2{font-size:1.6rem}
+.keys .sheet{padding:26px}
+.keys .sheet h2{margin-bottom:14px}
+.keys>div{display:grid;gap:20px}
+.check{display:grid;grid-template-columns:26px 1fr;gap:12px;margin:18px 0;cursor:pointer;align-items:start;padding:4px 0}
+.check input{width:24px;height:24px;margin:1px 0 0;accent-color:#0b5c45}
+.token{font-size:1.15rem;font-weight:600;overflow-wrap:anywhere;background:#fff3d8;padding:14px;border-radius:6px;margin:14px 0;user-select:all}
+
+@media(max-width:999px){
+  .board{display:block}
+  #lines,.doc-wrap .sel-only{display:none}
+  .board .gapcol{display:none}
+  .board .jobs{background:none;color:var(--on-felt)}
+  .col-title{padding-left:0}
+  .req{border:0;padding-bottom:26px;background:none!important}
+  .req>button{background:var(--sheet);color:var(--ink);padding:14px 16px;border-radius:3px}
+  .nice{color:var(--on-felt);border:0;padding-left:0}
+  .ask{background:#fff;color:var(--ink);padding:14px 16px 16px;border-radius:0 0 3px 3px}
+  .mini{display:block;height:46px;width:80px;margin-left:24px;overflow:visible}
+  .mini.tight path{stroke-width:3.5}.mini.own path{stroke:#fff;stroke-width:3.5}
+  .mate{background:var(--sheet);color:var(--ink);border-radius:3px;margin-left:16px}
+  .mate .ln{padding:12px 16px}.mate .ln::before{display:none}
+  .mate .ln.on{padding:14px 16px 16px}
+  .doc{margin-top:8px}.doc:has(.whole:not([open])){padding:0}.whole>summary{padding:16px;min-height:52px;font-weight:600;cursor:pointer}
+  .work ol{grid-template-columns:1fr;gap:10px}.work li span{display:inline}.work li span+span::before{content:", "}
+  .explain,.keys{grid-template-columns:minmax(0,1fr)}
+  .head{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:759px){
+  .pair{display:block}
+  .pair .sheet{padding:20px 16px}
+  .gap{height:150px}
+  .gap .btn{top:52px}
+  .key{gap:14px}.key li{width:auto;flex:1}.key svg{width:92px}
+  .doc .who,.doc h3,.role,.ln.plain{padding-left:16px;padding-right:16px}
+  .doc .ln:not(.plain){padding:5px 16px 5px 32px}.doc .ln:not(.plain)::before{left:18px}
+  .dock p{font-size:.875rem}
+  .dock .btn{padding:10px 13px}
+  .top{padding-bottom:6px}.top nav{margin-left:-12px}
+  .rope svg{height:110px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{transition-duration:.01ms!important;animation:none!important}
+  .work li.now::after{transform:scaleX(.5)}
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header>
+<p class="sample">Prototype with sample data. Elena Marsh is not a real person, and nothing you type leaves this page.</p>
+<div class="top">
+  <strong translate="no">ATS Friendly Resumes</strong>
+  <nav aria-label="Main"><a href="#start" data-nav="start">Check a resume</a><a href="#keys" data-nav="keys">Lend a key</a></nav>
+</div>
+</header>
+<main id="main" tabindex="-1">
+
+<section id="v-start">
+  <div class="start-head"><h1>See what ties your resume to the job</h1></div>
+  <p class="start-sub">Each thing the job asks for is tied to the line in your resume that shows it. Where there is no line, we leave the thread loose. We never make one up.</p>
+  <form id="form" novalidate>
+    <div class="pair">
+      <div class="sheet">
+        <h2>The job</h2>
+        <div class="field"><label for="title">Job title</label><input type="text" id="title" autocomplete="off" aria-describedby="title-err"><p class="err" id="title-err" hidden>Add the job title, as the posting writes it.</p></div>
+        <div class="field"><label for="jd">Job description</label><textarea id="jd" aria-describedby="jd-err"></textarea><p class="err" id="jd-err" hidden>Paste the job description. The whole posting works best.</p></div>
+      </div>
+      <div class="gap" id="gap"><svg aria-hidden="true"><path id="gap-path"/></svg><button class="btn go" type="submit">Find the threads</button></div>
+      <div class="sheet">
+        <h2>Your resume</h2>
+        <div class="drop" id="drop">
+          <input class="sr" type="file" id="file" accept=".docx,.pdf" tabindex="-1" aria-hidden="true">
+          <button type="button" class="btn" id="choose" aria-describedby="file-hint file-err">Choose a file</button>
+          <p class="hint" id="file-hint">or drop it here. DOCX or PDF.</p>
+        </div>
+        <div id="got" hidden><div class="got"><strong id="fname"></strong><button type="button" class="link" id="unfile">Remove</button></div>
+          <p class="hint">This is the text a tracking system can read from the file:</p><div class="peek" id="peek" tabindex="0" role="region" aria-label="Text read from the file"></div></div>
+        <p class="err" id="file-err" hidden>Add your resume as a DOCX or PDF.</p>
+        <p style="margin-top:14px"><button type="button" class="link" id="use-sample">Fill in the sample resume and job</button></p>
+      </div>
+    </div>
+  </form>
+  <div class="facts">
+    <section><h2>Where your text goes</h2><p>Your resume and the job description are sent to Groq, which runs the language model. That may happen under a key someone has lent. If Groq is unavailable, a backup provider may be used.</p></section>
+    <section><h2>What is kept</h2><p>This site does not store your resume. Your past checks are saved in your own browser, and you can clear them.</p></section>
+    <section><h2>What changes in your file</h2><p>Only the edits you accept. Every other line, font and margin stays as it was.</p></section>
+  </div>
+</section>
+
+<section id="v-review" hidden>
+  <div class="head">
+    <div><h1 id="rev-h" tabindex="-1">Senior Data Analyst, line by line</h1><p id="rev-p"></p></div>
+    <ul class="key" id="key" aria-label="What the threads mean"></ul>
+  </div>
+  <div class="work" id="work"><h2 id="work-h"></h2><ol id="stages"></ol></div>
+  <div class="board" id="board">
+    <svg id="lines" aria-hidden="true"></svg>
+    <div class="sheet jobs"><h2 class="col-title">The job asks for</h2><ul class="reqs" id="reqs"></ul></div>
+    <div class="gapcol"></div>
+    <div class="doc-wrap"><div class="sheet doc" id="doc"></div></div>
+  </div>
+  <div class="explain" id="explain" hidden></div>
+  <div class="dock" id="dock" hidden><div><p id="dock-p"></p><button class="btn" id="next">Next edit</button><button class="btn go" id="dl">Download</button></div></div>
+</section>
+
+<section id="v-keys" hidden>
+  <div class="keys-head"><h1>One key is one strand</h1><p>This tool is free because people lend it Groq API keys. Requests take turns across every key, so each strand carries a little of the load. You can pull yours out whenever you like.</p></div>
+  <div class="rope"><svg id="rope" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+  <p class="rope-cap" id="rope-cap" aria-live="polite"></p>
+  <div class="keys">
+    <section><h2>Follow your key</h2>
+      <ol class="path">
+        <li><b>You make a separate key</b>In the Groq console, create one just for this. Then you can revoke it without breaking anything else.</li>
+        <li><b>We test it with Groq</b>If Groq rejects it or can’t be reached, nothing is saved.</li>
+        <li><b>It is encrypted, then stored</b>Nobody can view it on this site again, including you.</li>
+        <li><b>It runs other people’s requests</b>Their resume text passes through your Groq account. The usage counts against your limits. If billing is turned on in Groq, it can cost you money.</li>
+        <li><b>You take it back</b>Use your removal token on this page, or revoke the key in the Groq console. The pool stops using a revoked key the first time Groq rejects it.</li>
+      </ol>
+    </section>
+    <div>
+      <div class="sheet" id="lend">
+        <h2>Lend a key</h2>
+        <form id="key-form" novalidate>
+          <div class="field"><label for="gk">Groq API key</label><input type="password" id="gk" autocomplete="off" spellcheck="false" aria-describedby="gk-hint gk-err"><p class="hint" id="gk-hint">Starts with gsk_. This is a prototype, so don’t paste a real key. <button type="button" class="link" id="fake" style="padding:4px 0">Fill in a made-up key</button></p><p class="err" id="gk-err" role="alert" hidden></p></div>
+          <label class="check"><input type="checkbox" id="consent"><span>I own this key. I agree that it will run other people’s requests and that the usage counts against my limits.</span></label>
+          <button class="btn go" id="lend-btn">Test and lend this key</button>
+        </form>
+      </div>
+      <div class="sheet" id="lent" tabindex="-1" hidden><h2>Your strand is in</h2><p>Save this removal token now. It is the only way to remove the key from this page, and it can’t be shown again.</p><p class="token" id="token" translate="no"></p><button class="btn go" id="copy">Copy token</button></div>
+      <div class="sheet"><h2>Take a key back</h2><form id="rm-form" novalidate><div class="field"><label for="rm">Removal token</label><input type="text" id="rm" autocomplete="off" spellcheck="false" aria-describedby="rm-hint rm-out"><p class="hint" id="rm-hint">Starts with remove_. If you lost it, revoke the key in the Groq console instead.</p></div><p id="rm-out" role="status" style="margin:10px 0"></p><button class="btn">Remove key</button></form></div>
+    </div>
+  </div>
+</section>
+</main>
+<p class="sr" id="live" aria-live="polite"></p>
+
+<script>
+const $=s=>document.querySelector(s), calm=matchMedia('(prefers-reduced-motion:reduce)'), wide=matchMedia('(min-width:1000px)');
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const say=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t,40)};
+
+/* ---------- sample data (fictional). Edits were run through the live app's guard. ---------- */
+const JD=`We are a grocery delivery company looking for a Senior Data Analyst to join our operations team.
+
+What you will do
+- Build and maintain dashboards in Tableau or Looker that store and warehouse managers rely on
+- Write clear, efficient SQL against our Snowflake data warehouse
+- Design and analyse A/B testing for pricing and promotions
+- Work with stakeholders in finance, planning and customer service to turn questions into analysis
+- Document data definitions and mentor two junior analysts
+
+What we are looking for
+- 5+ years in data analysis, ideally in retail, logistics or e-commerce
+- Strong SQL and Python, including pandas
+- Experience with forecasting and statistics
+- Clear written communication and stakeholder management
+
+Nice to have
+- dbt or Airflow
+- Experience with supply chain data`;
+const L=[
+ {id:'sum',h:'Summary',plain:1,t:'Data analyst with six years of experience in retail and logistics. Responsible for reporting, dashboards and helping teams make sense of their numbers.'},
+ {id:'r2',h:'Experience',role:['Data Analyst, Northgate Retail Group','Mar 2021 to Present'],t:'Responsible for weekly sales reporting in SQL and Excel for 42 stores.'},
+ {id:'r3',t:'Worked on Tableau dashboards that are used by regional managers to look at stock levels and returns.'},
+ {id:'r4',t:'Helped with A/B testing of the loyalty emails, which raised repeat purchases by 9%.'},
+ {id:'r5',t:'Did data cleaning on supplier files using Python and pandas, cutting manual checks from 6 hours to 1 hour a week.'},
+ {id:'r7',role:['Junior Analyst, Calder Freight','Sep 2018 to Feb 2021'],t:'Made monthly delivery performance reports for the operations team.'},
+ {id:'r8',t:'Was involved in moving reports from spreadsheets to a PostgreSQL database.'},
+ {id:'r9',t:'Answered data questions from finance, planning and customer service.'},
+ {id:'edu',h:'Education',plain:1,t:'BSc Mathematics, University of Leeds, Sep 2015 to Jun 2018'},
+ {id:'ski',h:'Skills',plain:1,t:'SQL, PostgreSQL, Python, pandas, Tableau, Excel, A/B testing, data visualization'}];
+const E={
+ sum:{to:'Data analyst with six years of experience in retail and logistics. Produces reports and dashboards, and helps finance, planning and operations teams make sense of their numbers.',why:'The job works with finance and planning by name.',src:'“Finance, planning and operations” come from your own lines at Calder Freight.'},
+ r2:{to:'Produce weekly sales reports in SQL and Excel for 42 stores.',why:'Says what you do instead of what you were responsible for.',src:'Nothing new. Snowflake is not in your resume, so we left it out.'},
+ r3:{to:'Worked on Tableau dashboards that regional managers use to track stock levels and returns.',why:'Shorter, and puts the managers who rely on it up front, as the job does.',src:'We kept “Worked on”. “Built” would claim more than you wrote.',q:'Did you build any of these yourself? If so, write your own version and say which.'},
+ r4:{to:'Helped with A/B testing of loyalty emails that raised repeat purchases by 9%.',why:'Brings the test and its result together.',src:'We kept “Helped”. The 9% is yours.',q:'What was your part: the design, the analysis or both?'},
+ r5:{to:'Cleaned supplier data with Python and pandas, cutting manual checks from 6 hours to 1 hour a week.',why:'Puts Python and pandas closer to the front.',src:'Nothing new. Both figures are yours.'},
+ r8:{to:'Helped move reports from spreadsheets to a PostgreSQL database.',why:'“Was involved in” hides that you did some of the work.',src:'Nothing new.',q:'Which part did you move?'},
+ r9:{to:'Answered data questions from stakeholders in finance, planning and customer service.',why:'Uses the job’s own word for the people you worked with.',src:'“Stakeholders” comes from the job. The three teams are yours.'}};
+const Q=[
+ {id:'j1',t:'Build and maintain dashboards in Tableau or Looker that store and warehouse managers rely on',to:['r3'],miss:'Looker'},
+ {id:'j2',t:'Write clear, efficient SQL against our Snowflake data warehouse',to:['r2','r8'],miss:'Snowflake'},
+ {id:'j3',t:'Design and analyse A/B testing for pricing and promotions',to:['r4'],miss:'Pricing'},
+ {id:'j4',t:'Work with stakeholders in finance, planning and customer service to turn questions into analysis',to:['sum','r9']},
+ {id:'j5',t:'Document data definitions and mentor two junior analysts',to:[]},
+ {id:'j6',t:'5+ years in data analysis, ideally in retail, logistics or e-commerce',to:['sum'],tight:1},
+ {id:'j7',t:'Strong SQL and Python, including pandas',to:['r5','ski'],tightTo:['ski']},
+ {id:'j8',t:'Experience with forecasting and statistics',to:[]},
+ {id:'j9',t:'Clear written communication and stakeholder management',to:[]},
+ {id:'j10',nice:1,t:'dbt or Airflow',to:[]},
+ {id:'j11',nice:1,t:'Experience with supply chain data',to:['r7'],note:'Delivery reports are close, but the line does not say supply chain. If that is what the data was, write it in your own words.'}];
+const SCORES=[
+ ['File check','89 / 100','Worked out by this site’s own code. The same file always scores the same.',['Headings 25 of 25, contact details 20 of 20, dates 15 of 15, layout 15 of 15, results 10 of 10.','Length 4 of 15. 169 words is short, so there is little for a search to match.']],
+ ['Job terms found','9 of 21','Worked out by code. Counts exact terms and common spellings.',['Found: data analysis, SQL, Tableau, A/B testing, customer service, retail, logistics, Python, pandas.','Not found: Looker, Snowflake, data warehouse, pricing, e-commerce, forecasting, statistics, written communication, stakeholder management, dbt, Airflow, supply chain.','Accepting edits will not raise this. An honest rewording can’t add a skill. Only you can, if it’s true.']],
+ ['Skills','62 / 100','A language model’s opinion. It can differ between runs.',['SQL, Python and testing are shown in use. Warehouse and forecasting work are not mentioned.']],
+ ['Experience','68 / 100','A language model’s opinion. It can differ between runs.',['Retail and logistics both fit. Nothing yet shows senior work, such as mentoring.']],
+ ['Impact','55 / 100','A language model’s opinion. It can differ between runs.',['Two lines show a result. Most of the others describe duties.']]];
+
+/* ---------- state ---------- */
+let S={lines:{},reqs:{},sel:null,phase:0,writing:null}; // lines[id]={as:'use'|'mine'|'own',t}
+const now=id=>S.lines[id]?.t??L.find(l=>l.id===id).t;
+const pending=()=>L.filter(l=>E[l.id]&&!S.lines[l.id]);
+function tie(q,id){ if(S.phase<5)return'slack'; if(q.tight||q.tightTo?.includes(id))return'tight'; const s=S.lines[id]; return s&&s.as!=='mine'?(s.as==='own'?'own':'tight'):'slack'}
+function state(q){ const r=S.reqs[q.id]; if(r?.cut)return'cut'; if(r?.t)return'own'; if(!q.to.length)return'loose'; return q.to.every(i=>tie(q,i)!=='slack')?'tight':'slack'}
+const FOUND={tight:'Found in your resume.',slack:'Found in your resume.',loose:'<i>Not found in your resume.</i>'};
+const WORD={tight:'Tight. Your line shows this plainly.',kept:'Slack. You kept your own wording.',slack:'Slack. It’s there, but the wording is weak.',loose:'<i>Loose. Nothing in your resume shows this.</i>',cut:'Cut. You said this isn’t true of you.',own:'Tied, in your own words.'};
+
+function diff(a,b){const A=a.split(' '),B=b.split(' '),m=A.length,n=B.length,d=Array.from({length:m+1},()=>Array(n+1).fill(0));
+ for(let i=m;i--;)for(let j=n;j--;)d[i][j]=A[i]===B[j]?d[i+1][j+1]+1:Math.max(d[i+1][j],d[i][j+1]);
+ const o=[];let i=0,j=0;const p=(k,w)=>{const l=o[o.length-1];l&&l[0]===k?l[1].push(w):o.push([k,[w]])};
+ while(i<m||j<n){if(i<m&&j<n&&A[i]===B[j]){p('=',A[i]);i++;j++}else if(i<m&&(j===n||d[i+1][j]>=d[i][j+1]))p('-',A[i++]);else p('+',B[j++])}
+ return o.map(([k,w])=>{const t=esc(w.join(' '));return k==='-'?`<del><span class="sr">removed: </span>${t}</del>`:k==='+'?`<ins><span class="sr">added: </span>${t}</ins>`:t}).join(' ')}
+
+/* ---------- review rendering ---------- */
+function lineHTML(l){
+ const e=E[l.id],s=S.lines[l.id],ready=S.phase>=5,cls=['ln'];if(l.plain)cls.push('plain');
+ const open=ready&&e&&!s&&S.sel===l.id, writing=S.writing===l.id; if(open||writing)cls.push('on');
+ let h;
+ if(writing)h=`<div class="edit"><label for="own-${l.id}"><b>Your own version</b></label><textarea id="own-${l.id}">${esc(now(l.id))}</textarea><div class="acts"><button class="btn go" data-do="save" data-id="${l.id}">Use my version</button><button class="btn" data-do="unwrite" data-id="${l.id}">Cancel</button></div></div>`;
+ else if(open)h=`<div class="edit" role="group" aria-label="Suggested edit"><p id="e-${l.id}" tabindex="-1">${diff(l.t,e.to)}</p><div class="why"><p><b>Why:</b> ${e.why}</p><p><b>Where the words come from:</b> ${e.src}</p>${e.q?`<p><b>Only you know:</b> ${e.q}</p>`:''}</div><div class="acts"><button class="btn go" data-do="use" data-id="${l.id}">Use this wording</button><button class="btn" data-do="mine" data-id="${l.id}">Keep mine</button><button class="btn" data-do="write" data-id="${l.id}">Write my own</button></div></div>`;
+ else if(ready&&e&&!s)h=`<button class="open" data-do="open" data-id="${l.id}" aria-label="See the suggested edit for: ${esc(l.t)}">${esc(l.t)}</button>`;
+ else if(s)h=`${esc(s.t)}<span class="set">${{use:'You used the new wording.',mine:'You kept yours.',own:'You wrote this.'}[s.as]}<button class="link" data-do="undo" data-id="${l.id}">Undo</button></span>`;
+ else h=esc(l.t);
+ return `<div class="${cls.join(' ')}" data-line="${l.id}">${h}</div>`}
+function mini(k){return k==='loose'||k==='cut'?'':`<svg class="mini ${k}" viewBox="0 0 80 46" aria-hidden="true"><path d="${k==='slack'?'M4 0C4 38 40 4 40 46':'M4 0L40 46'}"/></svg>`}
+function render(focus){
+ const shown=new Set();
+ const ready=S.phase>=5,found=S.phase>=2; let html='',nice=false;
+ for(const q of Q){const st=state(q),on=S.sel===q.id||(q.to.includes(S.sel)&&S.sel);
+  if(q.nice&&!nice){nice=true;html+='<li class="nice">Nice to have</li>'}
+  const loose=st==='loose'&&found, noteq=q.note&&S.sel===q.id;
+  html+=`<li class="req ${on?'on':''} ${st}" data-req="${q.id}"><button data-do="req" data-id="${q.id}" ${found?'':'disabled'} ${loose?`aria-expanded="${S.sel===q.id}"`:''}><span class="txt">${esc(q.t)}</span>${found?`<span class="state">${(ready?WORD:FOUND)[ready&&st==='slack'&&q.to.every(x=>S.lines[x]||tie(q,x)!=='slack')?'kept':st]}${q.miss?` <i>${q.miss} not found.</i>`:''}</span>`:''}</button>`;
+  if(S.sel===q.id&&ready){
+   if(S.writing===q.id)html+=`<div class="ask"><label for="own-${q.id}"><b>Say what you did, in your own words</b></label><textarea id="own-${q.id}"></textarea><div class="acts"><button class="btn go" data-do="save-req" data-id="${q.id}">Tie it in</button><button class="btn" data-do="unwrite" data-id="${q.id}">Cancel</button></div></div>`;
+   else if(loose)html+=`<div class="ask"><p>Is it true of you? We can’t know, so we won’t guess.</p><div class="acts"><button class="btn go" data-do="write" data-id="${q.id}">Yes, I’ll write it</button><button class="btn" data-do="cut" data-id="${q.id}">No, cut it</button></div></div>`;
+   else if(noteq)html+=`<div class="ask"><p>${q.note}</p><button class="btn" data-do="write" data-id="r7">Edit that line</button></div>`;
+   else if(st==='cut'||S.reqs[q.id]?.t)html+=`<div class="ask"><p>${st==='cut'?'They may still ask about it. Have an honest answer ready.':esc(S.reqs[q.id].t)}</p><button class="btn" data-do="undo-req" data-id="${q.id}">Undo</button></div>`;}
+  if(!wide.matches&&found)for(const id of q.to)html+=mini(tie(q,id))+`<div class="mate">${shown.has(id)?`<div class="ln">${esc(now(id))}${E[id]&&!S.lines[id]&&ready?'<span class="set">The edit for this line is further up.</span>':''}</div>`:(shown.add(id),lineHTML(L.find(l=>l.id===id)))}</div>`;
+  html+='</li>'}
+ $('#reqs').innerHTML=html;
+ let d='<h2 class="sr">Your resume</h2><div class="who"><b>Elena Marsh</b><p>Leeds, UK | elena.marsh@example.com | +44 20 7946 0142</p></div>';
+ for(const l of L){if(l.h)d+=`<h3>${l.h}</h3>`;if(l.role)d+=`<div class="role"><b>${l.role[0]}</b><span>${l.role[1]}</span></div>`;
+  d+=wide.matches?lineHTML(l):`<div class="ln ${l.plain?'plain':''}">${esc(now(l.id))}</div>`}
+ for(const q of Q)if(S.reqs[q.id]?.t)d+=`<div class="ln" data-line="own-${q.id}">${esc(S.reqs[q.id].t)}<span class="set">You wrote this for “${esc(q.t)}”.</span></div>`;
+ if(!wide.matches)d=`<details class="whole" ${S.whole?'open':''}><summary>Read your whole resume</summary>${d}</details>`;
+ $('#doc').innerHTML=d;const w=$('.whole');if(w)w.ontoggle=()=>S.whole=w.open;
+ const c={tight:0,slack:0,loose:0};for(const q of Q){const s=state(q);c[s==='own'?'tight':s==='cut'?'loose':s]++}
+ $('#key').hidden=!ready;
+ $('#key').innerHTML=[['t','tight','M4 20L104 20','says it clearly'],['s','slack','M4 6C34 46 74 46 104 6','there, but weak'],['l','loose','M4 4C16 6 26 22 14 38','not in your resume']].map(([k,n,p,x])=>`<li><svg class="${k}" aria-hidden="true"><path d="${p}"/><circle cx="4" cy="${k==='t'?20:k==='s'?6:4}" r="4"/>${k==='l'?'':`<circle cx="104" cy="${k==='t'?20:6}" r="4"/>`}</svg><b>${c[n]} ${n}</b><small>${x}</small></li>`).join('');
+ const left=pending().length,all=Object.keys(E).length;
+ $('#dock').hidden=!ready;$('#dock-p').textContent=left?`${all-left} of ${all} edits decided. ${innerWidth<600?'The rest stay out.':'Undecided edits stay out of the file.'}`:'All edits decided. Undo any of them before you download.';
+ $('#next').hidden=!left;
+ $('#rev-p').textContent=ready?'Pick a line to see the edit we suggest. Accepting it pulls the thread tight.':found?'Code found a line for 7 of the 11 things the job asks for, so you can read those now. How well each line says it comes next.':'';
+ $('#explain').hidden=!ready;
+ layout();
+ if(focus){const el=$(focus);if(el){el.focus({preventScroll:true});const r=el.getBoundingClientRect();if(r.top<90||r.bottom>innerHeight-130)el.scrollIntoView({block:'center',behavior:calm.matches?'auto':'smooth'})}}
+}
+$('#explain').innerHTML=`<section><h2>How the scores were worked out</h2><p>Two are counted by code. Three are a model’s opinion. Open any of them to check the working.</p><div style="margin-top:18px">${SCORES.map(([n,v,h,p])=>`<details><summary><span>${n}</span><span>${v}</span></summary><div><p>${h}</p>${p.map(x=>`<p>${x}</p>`).join('')}</div></details>`).join('')}</div></section>
+<section><h2>What we threw away</h2><p>The model is told not to invent, and then every edit is checked against your resume by code. These two failed, so they were never offered.</p><ul class="tossed"><li><b>It added a skill</b>“Worked on Tableau and Looker dashboards…” Looker is not in your resume.</li><li><b>It claimed more responsibility</b>“Led A/B testing of the loyalty emails…” You wrote “Helped with”.</li></ul></section>`;
+
+/* ---------- threads: one small spring per end, runs only until settled ---------- */
+const NS='http://www.w3.org/2000/svg',svg=$('#lines');let T=new Map(),raf=0,last=0;
+function layout(){
+ if(!wide.matches||S.phase<2||$('#v-review').hidden){svg.replaceChildren();T.clear();return}
+ const b=$('#board').getBoundingClientRect(),want=new Map(),jr=$('.jobs').getBoundingClientRect().right-b.left,dl=$('#doc').getBoundingClientRect().left-b.left;
+ const y=(el,o=0)=>{const r=el.getBoundingClientRect();return r.top-b.top+Math.min(r.height/2,30)+o};
+ for(const q of Q){const st=state(q),el=$(`[data-req="${q.id}"]`);if(st==='cut')continue;
+  const ends=st==='own'?['own-'+q.id]:q.to, off=i=>(i-(ends.length-1)/2)*13;
+  if(!ends.length)want.set(q.id,{k:'loose',on:S.sel===q.id,x1:jr,y1:y(el),x2:jr+18,y2:y(el)+46,sag:0});
+  ends.forEach((id,i)=>{const t=$(`#doc [data-line="${id}"]`);if(!t)return;const k=st==='own'?'own':tie(q,id),shared=Q.filter(z=>z.to.includes(id));
+   want.set(q.id+id,{k,on:S.sel===q.id||S.sel===id,x1:jr,y1:y(el,off(i)),x2:dl,y2:y(t,(shared.indexOf(q)-(shared.length-1)/2)*13),sag:k==='slack'?62+(Q.indexOf(q)%3)*16:0})})}
+ for(const [id,t] of T)if(!want.has(id)){T.delete(id);
+  if(t.k==='loose'&&!calm.matches){t.g.animate([{transform:'none',opacity:1},{transform:'translate(14px,130px) rotate(16deg)',opacity:0}],{duration:520,easing:'cubic-bezier(.5,.1,.8,.6)'}).onfinish=()=>t.g.remove()}else t.g.remove()}
+ let fresh=0;
+ for(const [id,w] of want){let t=T.get(id);
+  if(!t){const g=document.createElementNS(NS,'g'),p=document.createElementNS(NS,'path'),a=document.createElementNS(NS,'circle'),z=document.createElementNS(NS,'circle');g.append(p,a);if(w.k!=='loose')g.append(z);svg.append(g);
+   t={g,p,a,z,c:{y1:w.y1,y2:w.y2,sag:w.sag},v:{y1:0,y2:0,sag:0}};T.set(id,t);
+   if(!calm.matches){p.setAttribute('pathLength',1);p.style.strokeDasharray='1 1.02';p.animate([{strokeDashoffset:1.02},{strokeDashoffset:0}],{duration:560,delay:fresh*55,easing:'cubic-bezier(.77,0,.175,1)',fill:'backwards'}).onfinish=()=>{p.style.strokeDasharray='';p.removeAttribute('pathLength')};
+    z.animate([{opacity:0},{opacity:1}],{duration:160,delay:fresh*55+460,fill:'backwards'})}fresh++}
+  t.w=w;t.k=w.k;t.still=false;t.g.setAttribute('class',w.k+(w.on?' on':''))}
+ svg.classList.toggle('sel',[...want.values()].some(w=>w.on));
+ if(calm.matches){for(const t of T.values())for(const k in t.c)t.c[k]=t.w[k];draw()}else if(!raf){last=performance.now();raf=requestAnimationFrame(step)}
+}
+function draw(){for(const t of T.values()){if(t.still)continue;const {p,a,z,c,w,k}=t, {x1,x2}=w,dx=x2-x1;a.setAttribute('cx',x1);a.setAttribute('cy',c.y1);
+ if(k==='loose')p.setAttribute('d',`M${x1} ${c.y1}c14 2 30 16 26 32s-14 18-10 30`);
+ else{z.setAttribute('cx',x2);z.setAttribute('cy',c.y2);p.setAttribute('d',`M${x1} ${c.y1}C${x1+dx/3} ${c.y1+(c.y2-c.y1)/3+c.sag} ${x2-dx/3} ${c.y2-(c.y2-c.y1)/3+c.sag} ${x2} ${c.y2}`)}}}
+function step(n){const dt=Math.min((n-last)/1000,.032);last=n;let live=false;
+ for(const t of T.values())t.go=false;
+ for(const t of T.values())if(!t.still)for(const k in t.c){const [st,da]=k==='sag'?[260,15]:[300,34];const h=dt/2;for(let i=2;i--;){t.v[k]+=((t.w[k]-t.c[k])*st-t.v[k]*da)*h;t.c[k]+=t.v[k]*h}
+  if(Math.abs(t.v[k])>2||Math.abs(t.w[k]-t.c[k])>.3)live=t.go=true;else{t.c[k]=t.w[k];t.v[k]=0}}
+ draw();for(const t of T.values())t.still=!t.go;raf=live?requestAnimationFrame(step):0}
+new ResizeObserver(()=>{if(!$('#v-review').hidden)layout()}).observe($('#board'));
+wide.addEventListener('change',()=>render());
+
+/* ---------- actions ---------- */
+$('#v-review').addEventListener('click',ev=>{const b=ev.target.closest('[data-do]');if(!b)return;const {do:a,id}=b.dataset,l=L.find(x=>x.id===id),q=Q.find(x=>x.id===id);
+ if(a==='req'){const p=q.to.find(i=>E[i]&&!S.lines[i]);S.writing=null;const same=S.sel===id||S.sel===p;S.sel=p&&S.phase>=5?p:(same?null:id);return render(p&&S.phase>=5?`#e-${p}`:`[data-req="${id}"]>button`)}
+ if(a==='open'){S.sel=id;S.writing=null;return render(`#e-${id}`)}
+ if(a==='use'||a==='mine'){S.lines[id]={as:a,t:a==='use'?E[id].to:l.t};say(a==='use'?'Used the new wording.':'Kept your wording.');return render(`[data-line="${id}"] [data-do=undo]`)}
+ if(a==='write'){S.writing=id;S.sel=id;return render(`#own-${id}`)}
+ if(a==='unwrite'){S.writing=null;return render(q?`[data-req="${id}"]>button`:`#e-${id}`)}
+ if(a==='save'){const t=$(`#own-${id}`).value.trim();if(t){S.lines[id]={as:'own',t};S.writing=null;say('Saved your version.')}return render(`[data-line="${id}"] [data-do=undo]`)}
+ if(a==='save-req'){const t=$(`#own-${id}`).value.trim();if(!t)return $(`#own-${id}`).focus();S.reqs[id]={t};S.writing=null;say('Added your line.');return render(`[data-req="${id}"]>button`)}
+ if(a==='cut'){S.reqs[id]={cut:1};say('Cut. It stays out of your resume.');return render(`[data-req="${id}"]>button`)}
+ if(a==='undo'){delete S.lines[id];S.sel=id;say('Undone.');return render(E[id]?`#e-${id}`:null)}
+ if(a==='undo-req'){delete S.reqs[id];say('Undone.');return render(`[data-req="${id}"]>button`)}});
+$('#next').onclick=()=>{const p=pending(),i=p.findIndex(l=>l.id===S.sel);S.sel=p[(i+1)%p.length].id;S.writing=null;render(`#e-${S.sel}`)};
+$('#dl').onclick=()=>{const out=['PROTOTYPE EXPORT: sample data, text only. The real tool returns your own DOCX or PDF with its formatting.','','Elena Marsh',''];
+ for(const l of L){if(l.h)out.push('',l.h);if(l.role)out.push(l.role.join(', '));out.push((l.plain?'':'• ')+now(l.id))}for(const q of Q)if(S.reqs[q.id]?.t)out.push('• '+S.reqs[q.id].t);
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out.join('\n')],{type:'text/plain'}));a.download='sample-resume-text-only.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);say('Downloaded a text copy of the sample.')};
+
+/* ---------- honest waiting: each stage finishes when it finishes, no percentages ---------- */
+const STAGES=[['Read your file','this site’s code',.4],['Match the job to your lines','this site’s code',.3],['Score the match','a language model',2.4],['Suggest edits','a language model',3.4],['Check edits for made-up claims','this site’s code',.3]];
+let runId=0;
+async function run(){const id=++runId;S={lines:{},reqs:{},sel:null,phase:0,writing:null};$('#work').hidden=false;const took=[],t0=performance.now();
+ const paint=()=>{const n=S.phase,s=(performance.now()-(took.t||t0))/1000;$('#work-h').textContent=n<5?`${STAGES[n][0]}: ${Math.floor(s)} s so far`:'Finished';
+  $('#stages').innerHTML=STAGES.map(([a,b],i)=>`<li class="${i<n?'done':i===n?'now':''}"><b>${a}</b><span>by ${b}</span><span>${i<n?`took ${took[i].toFixed(1)} s`:i===n?'working now':'waiting'}</span></li>`).join('')};
+ render();
+ for(let i=0;i<5;i++){S.phase=i;took.t=performance.now();paint();if(i===2)render();const tick=setInterval(()=>{$('#work-h').textContent=`${STAGES[i][0]}: ${Math.floor((performance.now()-took.t)/1000)} s so far`},250);
+  await new Promise(r=>setTimeout(r,STAGES[i][2]*1000));clearInterval(tick);if(id!==runId)return;took[i]=(performance.now()-took.t)/1000}
+ S.phase=5;$('#work').hidden=true;S.sel='r3';render();say('Finished. 7 suggested edits are ready.')}
+
+/* ---------- start ---------- */
+let gapSag=70,gapV=0,gapRaf=0;const filled=()=>!!$('#jd').value.trim()&&!$('#got').hidden;
+function gap(){const g=$('#gap').getBoundingClientRect(),down=innerWidth<760,s=gapSag;$('#gap-path').setAttribute('d',down?`M${g.width*.2} 0C${g.width*.2-s} 60 ${g.width*.2+s*1.6} 90 ${g.width*.2} ${g.height}`:`M0 ${g.height*.4}C${g.width/3} ${g.height*.4+s} ${g.width*2/3} ${g.height*.4+s} ${g.width} ${g.height*.4}`)}
+function gapGo(){const to=filled()?0:70;if(calm.matches){gapSag=to;return gap()}if(gapRaf)return;let l=performance.now();const f=n=>{const dt=Math.min((n-l)/1000,.032),goal=filled()?0:70;l=n;gapV+=((goal-gapSag)*260-gapV*13)*dt;gapSag+=gapV*dt;gap();gapRaf=Math.abs(gapV)>2||Math.abs(goal-gapSag)>.4?requestAnimationFrame(f):0};gapRaf=requestAnimationFrame(f)}
+const setFile=n=>{$('#fname').textContent=n;$('#got').hidden=false;$('#drop').hidden=true;$('#file-err').hidden=true;$('#peek').textContent=(n==='sample-resume.docx'?'':'Prototype: your file was not opened. The sample is used instead.\n\n')+L.map(l=>(l.h?l.h+'\n':'')+l.t).join('\n');gapGo()};
+$('#choose').onclick=()=>$('#file').click();$('#file').onchange=e=>e.target.files[0]&&setFile(e.target.files[0].name);
+$('#unfile').onclick=()=>{$('#got').hidden=true;$('#drop').hidden=false;$('#file').value='';$('#choose').focus();gapGo()};
+for(const [n,f] of [['dragover',1],['dragleave',0],['drop',0]])$('#drop').addEventListener(n,e=>{e.preventDefault();$('#drop').classList.toggle('over',!!f);if(n==='drop'&&e.dataTransfer.files[0])setFile(e.dataTransfer.files[0].name)});
+$('#jd').oninput=gapGo;
+$('#use-sample').onclick=()=>{$('#title').value='Senior Data Analyst';$('#jd').value=JD;$('#title-err').hidden=$('#jd-err').hidden=true;setFile('sample-resume.docx')};
+$('#form').onsubmit=e=>{e.preventDefault();const bad=[['#title',!$('#title').value.trim(),'#title-err'],['#jd',!$('#jd').value.trim(),'#jd-err'],['#choose',$('#got').hidden,'#file-err']];
+ for(const [f,b,m] of bad){$(m).hidden=!b;$(f).setAttribute('aria-invalid',b)}const f=bad.find(x=>x[1]);if(f)return $(f[0]).focus();location.hash='review'};
+
+/* ---------- keys ---------- */
+let strands=[...'1111110'].map(Number),mine=false,token='',W=1400;
+function rope(anim){const n=strands.length+(mine?1:0),s=$('#rope');s.setAttribute('viewBox',`0 0 ${W} 150`);
+ const one=(i,m)=>{let d='';for(let x=-20;x<=W+20;x+=14){const y=75+Math.sin(x/88+i*Math.PI*2/n)*42+Math.sin(x/31+i)*3;d+=(d?'L':'M')+x+' '+y.toFixed(1)}return d};
+ const cols=['#8fb8a6','#6f9f8b','#b9d6c8','#5d8d79','#a3c7b6','#7fae9a','#3f6b5b'];
+ s.innerHTML=strands.map((r,i)=>`<path d="${one(i)}" stroke="${cols[i]}" ${r?'':'opacity=".55"'}/>`).join('')+(mine?`<path id="mine" d="${one(n-1)}" stroke="#ffb930" pathLength="1"/>`:'');
+ if(mine&&anim&&!calm.matches){const p=$('#mine');p.style.strokeDasharray='1 1.05';p.animate([{strokeDashoffset:1.05},{strokeDashoffset:0}],{duration:1100,easing:'cubic-bezier(.77,0,.175,1)'})}
+ $('#rope-cap').textContent=`Sample numbers: ${strands.length+(mine?1:0)} keys in the pool, ${strands.filter(Boolean).length+(mine?1:0)} ready now, 1 resting because it reached a Groq limit.${mine?' The yellow strand is yours.':''}`}
+$('#fake').onclick=()=>{$('#gk').value='gsk_'+'SAMPLEonly'.repeat(5);$('#gk-err').hidden=true};
+$('#key-form').onsubmit=async e=>{e.preventDefault();const k=$('#gk').value.trim(),er=$('#gk-err'),bad=(m,f)=>{er.textContent=m;er.hidden=false;$(f).focus()};er.hidden=true;
+ if(!/^gsk_[A-Za-z0-9]{40,80}$/.test(k))return bad('That does not look like a Groq key. They start with gsk_ and are at least 44 characters long.','#gk');
+ if(!$('#consent').checked)return bad('Tick the box to agree before lending a key.','#consent');
+ const b=$('#lend-btn');b.disabled=true;b.textContent='Testing with Groq…';await new Promise(r=>setTimeout(r,1200));b.disabled=false;b.textContent='Test and lend this key';
+ token='remove_SAMPLE'+Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,12);$('#token').textContent=token;$('#gk').value='';$('#consent').checked=false;$('#lend').hidden=true;$('#lent').hidden=false;$('#lent').focus({preventScroll:true});mine=true;rope(true)};
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText(token);$('#copy').textContent='Copied'}catch{getSelection().selectAllChildren($('#token'));$('#copy').textContent='Selected. Copy it now'}};
+$('#rm-form').onsubmit=e=>{e.preventDefault();const o=$('#rm-out');if(!mine||$('#rm').value.trim()!==token){o.textContent='No key matches that token. It may already be removed.';return $('#rm').focus()}
+ const p=$('#mine'),end=()=>{mine=false;rope();$('#lent').hidden=true;$('#lend').hidden=false;$('#rm').value='';o.textContent='Your key is out of the pool.'};
+ if(calm.matches)return end();p.style.strokeDasharray='1 1.05';p.animate([{strokeDashoffset:0},{strokeDashoffset:-1.05}],{duration:700,easing:'cubic-bezier(.77,0,.175,1)'}).onfinish=end};
+
+/* ---------- views ---------- */
+function go(){const v=({review:'review','review-ready':'review',keys:'keys'})[location.hash.slice(1)]||'start';for(const n of ['start','review','keys'])$('#v-'+n).hidden=n!==v;
+ document.querySelectorAll('[data-nav]').forEach(a=>a.dataset.nav===(v==='keys'?'keys':'start')?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
+ scrollTo(0,0);runId++;
+ if(v==='start')requestAnimationFrame(gap);if(v==='keys')rope();
+ if(v==='review'){if(location.hash==='#review-ready'){S.phase=5;$('#work').hidden=true;S.sel='r3';render()}else{run();$('#rev-h').focus({preventScroll:true})}}}
+addEventListener('hashchange',go);addEventListener('resize',()=>{if(!$('#v-start').hidden)gap()});
+document.fonts.ready.then(()=>{if(!$('#v-review').hidden)layout()});go();
+</script>
+</body>
+</html>

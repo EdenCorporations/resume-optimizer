@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One line at a time: ATS Friendly Resumes (direction B, prototype)</title>
+<meta name="theme-color" content="#ffcb2e">
+<style>
+@font-face{font-family:Big;src:url(fonts/sofia-sans-extra-condensed.woff2) format("woff2");font-weight:1 1000;font-display:swap}
+@font-face{font-family:Sofia;src:url(fonts/sofia-sans.woff2) format("woff2");font-weight:1 1000;font-display:swap}
+:root{--yours:#ffcb2e;--theirs:#a9bcff;--ask:#ff9dbb;--ink:#1b1036;--white:#fff;--pad:clamp(16px,3.2vw,48px);--out:cubic-bezier(.23,1,.32,1);--move:cubic-bezier(.77,0,.175,1)}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;color:var(--ink);background:var(--yours);font:450 1.0625rem/1.45 Sofia,system-ui,sans-serif;min-height:100dvh;display:grid;grid-template-rows:auto 1fr;-webkit-tap-highlight-color:transparent}
+body[data-field=ask]{background:var(--ask)}
+h1,h2,p{margin:0}
+h1,h2,.big{font-family:Big,Sofia,sans-serif;font-weight:820;line-height:.94;letter-spacing:-.008em;text-wrap:balance}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+a{color:inherit;text-underline-offset:4px;text-decoration-thickness:2px}
+[hidden]{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+:focus-visible{outline:4px solid var(--ink);outline-offset:3px}
+[tabindex="-1"]:focus-visible{outline:0}
+.skip{position:absolute;top:-60px;left:8px;background:var(--ink);color:#fff;padding:12px;z-index:9}.skip:focus{top:8px}
+/* the suggested field rises behind everything; transform only */
+#wash{position:fixed;inset:0;background:var(--theirs);transform:translateY(101%);transition:transform 460ms var(--move);z-index:-1}
+body[data-side=theirs] #wash{transform:none}
+header{position:relative}
+.sample{background:var(--ink);color:#fff;font-size:.875rem;padding:7px var(--pad);line-height:1.35}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:6px var(--pad)}
+.top a{min-height:44px;display:flex;align-items:center;font-weight:700}
+.top a:first-child{text-decoration:none}
+main{display:grid;min-width:0}
+.view{display:grid;grid-template-rows:1fr auto;min-width:0}
+.body{padding:8px var(--pad) 24px;min-width:0}
+.lead{font-size:clamp(1.1rem,1.6vw,1.4rem);max-width:46ch;text-wrap:pretty}
+
+.acts{position:sticky;bottom:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--ink);gap:3px;padding-top:3px;z-index:3}
+.act{border:0;min-height:clamp(76px,12vh,112px);padding:12px var(--pad) calc(12px + env(safe-area-inset-bottom));font-family:Big,sans-serif;font-weight:820;font-size:clamp(1.65rem,3.2vw,2.9rem);line-height:.95;text-align:left;text-decoration:none;display:flex;align-items:center;background:var(--white);transition:background-color 120ms}
+.act.ink{background:var(--ink);color:#fff}.act.y{background:var(--yours)}.act.t{background:var(--theirs)}.act.a{background:var(--ask)}
+.act>span{display:block;transition:transform 140ms var(--out)}
+.act:active>span{transform:scale(.96)}
+.act:focus-visible{outline:4px solid var(--ink);outline-offset:-9px}.act.ink:focus-visible{outline-color:#fff}
+.act:disabled{cursor:default;background:#e4e0ee;color:#574e70}
+@media(hover:hover){.act:hover:not(:disabled){background:#efeaff}.act.ink:hover{background:#34265c}.act.y:hover{background:#ffd95f}.act.t:hover{background:#bfcdff}.act.a:hover{background:#ffb3ca}}
+
+/* start */
+#v-start .body{display:grid;align-content:space-between;gap:28px;padding-bottom:32px}
+#v-start h1{font-size:clamp(5.1rem,min(20.5vw,29vh),19rem);line-height:.89;margin-left:-.03em;max-width:7.4em;padding-top:.08em}
+.low{display:grid;grid-template-columns:minmax(0,46ch) minmax(0,46ch);gap:18px 56px}
+
+/* job, file */
+.step h1{font-size:clamp(3.4rem,8.5vw,7.5rem);margin-bottom:18px}
+.f label{display:block;font-weight:750;margin:0 0 6px}
+.f+.f{margin-top:18px}
+.f input,.f textarea,.write textarea{width:100%;border:3px solid var(--ink);border-radius:0;background:#fff;padding:12px 14px;display:block}
+.f textarea{min-height:min(38vh,340px);resize:vertical}
+.f{max-width:980px}
+.err{font-weight:750;margin-top:6px;background:var(--ink);color:#fff;padding:6px 12px;width:fit-content;max-width:100%}
+.hint{margin-top:8px;max-width:60ch}
+.plain{border:0;background:none;font-weight:700;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px;min-height:44px;padding:8px 0}
+.drop{border:3px dashed var(--ink);width:100%;max-width:980px;min-height:min(34vh,300px);background:transparent;display:grid;place-content:center;justify-items:center;gap:6px;text-align:center;padding:20px}
+.drop .big{font-size:clamp(2.4rem,5vw,4.4rem)}
+.drop.over{background:#fff}
+@media(hover:hover){.drop:hover{background:#ffe07a}}
+.where{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:12px 40px;max-width:980px;margin-top:24px}
+
+/* the line */
+.bar{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;margin-bottom:12px}
+.bar h1{font:750 1.0625rem/1.3 Sofia,sans-serif;letter-spacing:0;margin-right:auto}
+.ticks{display:flex;gap:4px;list-style:none;margin:0;padding:0;flex:1 0 100%}
+.ticks li{height:12px;flex:1;border:2px solid var(--ink)}
+.ticks .use{background:var(--theirs)}.ticks .mine{background:var(--yours)}.ticks .own{background:#fff}
+.ticks li[data-now]{background:var(--ink)}
+body[data-side=theirs] .ticks .use{background:#dbe3ff}
+.switch{display:inline-grid;grid-template-columns:1fr 1fr;border:3px solid var(--ink)}
+.switch button{border:0;background:transparent;padding:8px 18px;min-height:44px;font-weight:750}
+.switch button[aria-pressed=true]{background:var(--ink);color:#fff}
+.switch button:focus-visible{outline-offset:-8px}.switch button[aria-pressed=true]:focus-visible{outline-color:#fff}
+#sent{position:relative;font-size:60px;line-height:.98;margin:18px 0 16px;text-wrap:wrap}
+.w{display:inline-block;white-space:pre}
+.w.add{background:var(--ink);color:var(--theirs);padding:0 .1em;margin:0 -.02em}
+.ghost{position:absolute;pointer-events:none;margin:0}
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px 44px;max-width:1340px}
+.notes b{font-weight:780}
+.write textarea{min-height:150px;font-size:1.25rem;max-width:1100px}
+.write label{font-weight:750;display:block;margin:16px 0 6px}
+
+/* waiting */
+#ask-q{font-size:clamp(4rem,min(14vw,22vh),12rem);line-height:.93;max-width:8em;margin:10px 0 18px}
+.steps{background:var(--ink);color:#fff;padding:14px var(--pad)}
+.steps h2{font:750 1.0625rem/1.3 Sofia,sans-serif;letter-spacing:0;font-variant-numeric:tabular-nums}
+.steps ol{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 26px;font-size:.95rem;font-variant-numeric:tabular-nums}
+.steps li{color:#c9c2dd}.steps li.done{color:#fff}.steps li.now{color:var(--ask);font-weight:750}
+.pulse{display:block;height:4px;background:#46396a;overflow:hidden;margin-top:12px}
+.pulse i{display:block;height:100%;width:22%;background:var(--ask);animation:run 1.4s linear infinite}
+@keyframes run{from{transform:translateX(-100%)}to{transform:translateX(560%)}}
+
+/* scores, done */
+.long h1{font-size:clamp(3.4rem,8.5vw,8rem);margin:6px 0 16px}
+.scores{margin:22px 0 0;border-top:3px solid var(--ink)}
+.scores details{border-bottom:3px solid var(--ink)}
+.scores summary{list-style:none;cursor:pointer;display:grid;grid-template-columns:3.2ch 1fr auto;gap:16px;align-items:center;padding:8px 0;font-family:Big,sans-serif;font-weight:820;font-size:clamp(2.6rem,6vw,5.2rem);line-height:.95}
+.scores summary::-webkit-details-marker{display:none}
+.scores summary small{font:700 1rem/1.2 Sofia,sans-serif;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.scores details[open] summary small{text-decoration:none}
+.scores details div{padding:0 0 18px;display:grid;gap:8px;max-width:68ch}
+.two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:36px 72px;margin-top:26px}
+.two h2{font-size:2.3rem;margin-bottom:10px}
+.cv{background:#fff;padding:clamp(18px,3vw,40px)}
+.cv h3{font-weight:800;font-size:1.05rem;margin:18px 0 4px}
+.cv p,.cv li{line-height:1.5}.cv ul{margin:4px 0 10px;padding-left:20px}
+.cv .n{font-size:1.5rem;font-weight:800}
+.cv mark{color:inherit;background:var(--theirs);padding:1px 2px}
+.cv mark.own{background:none;text-decoration:underline;text-decoration-thickness:3px;text-underline-offset:4px;text-decoration-color:#d4276a}
+.list{padding:0;margin:0;list-style:none}.list li{padding:10px 0;border-top:3px solid var(--ink)}
+.list b{display:block;font-weight:800}
+
+/* keys */
+#v-keys h1{font-size:clamp(3.9rem,min(14vw,18vh),10.5rem);line-height:.93;max-width:9.5em;margin:10px 0 20px}
+.count{font-weight:750}
+.token{font-size:clamp(1.5rem,3.4vw,3rem);font-weight:800;overflow-wrap:anywhere;line-height:1.05;border:3px solid var(--ink);background:#fff;padding:16px;margin:14px 0;user-select:all;max-width:1100px}
+.back{margin-top:26px;border-top:3px solid var(--ink);padding-top:12px;max-width:980px}
+.back summary{min-height:44px;font-weight:750;cursor:pointer;display:flex;align-items:center;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.back form{padding-top:8px}
+.btn{border:3px solid var(--ink);background:var(--ink);color:#fff;font-weight:750;min-height:48px;padding:10px 20px;margin-top:12px}
+
+@media(max-width:759px){
+  .low,.two{grid-template-columns:minmax(0,1fr)}
+  .act{padding-right:8px}
+  #v-start h1{font-size:min(26vw,14.5vh)}
+  .bar h1{flex:1 0 100%}
+  .switch{flex:1}
+  .notes{font-size:1rem}
+}
+@media(prefers-reduced-motion:reduce){
+  #wash{transition:none}.act>span{transition:none}
+  .pulse i{animation:none;width:100%;opacity:.6}
+}
+</style>
+</head>
+<body data-field="yours">
+<a class="skip" href="#main">Skip to the content</a>
+<div id="wash" aria-hidden="true"></div>
+<header><p class="sample">Prototype with sample data. Elena Marsh is not a real person, and nothing you type leaves this page.</p>
+<nav class="top" aria-label="Main"><a href="#start" translate="no">ATS Friendly Resumes</a><a href="#keys" id="nav-keys">Lend a key</a></nav></header>
+<main id="main" tabindex="-1">
+
+<section class="view" id="v-start"><div class="body"><h1>Fix your resume one line at a time</h1>
+  <div class="low"><p class="lead">Add a job and your resume. We suggest wording for a line, you say yes, no or write it yourself. Then the next line.</p>
+  <p class="lead">Yellow is your words. Blue is ours. Nothing blue gets into your file unless you pick it, and we never add experience you don’t have.</p></div></div>
+  <div class="acts"><a class="act ink" href="#job"><span>Add the job</span></a><button class="act" id="sample"><span>Try a sample</span></button></div></section>
+
+<section class="view step" id="v-job"><form id="job-form" class="view" novalidate style="min-height:100%"><div class="body"><h1 tabindex="-1">Which job is it for?</h1>
+  <div class="f"><label for="title">Job title</label><input id="title" type="text" autocomplete="off" aria-describedby="title-err"><p class="err" id="title-err" hidden>Add the job title, as the posting writes it.</p></div>
+  <div class="f"><label for="jd">Job description</label><textarea id="jd" aria-describedby="jd-err"></textarea><p class="err" id="jd-err" hidden>Paste the job description. The whole posting works best.</p></div></div>
+  <div class="acts"><button class="act ink"><span>Add my resume</span></button></div></form></section>
+
+<section class="view step" id="v-file"><div class="body"><h1 tabindex="-1">Now your resume</h1>
+  <input type="file" id="file" class="sr" accept=".docx,.pdf" tabindex="-1" aria-hidden="true">
+  <button class="drop" id="drop"><span class="big" id="fname">Choose a file</span><span id="fhint">or drop it here. DOCX or PDF.</span></button><p class="err" id="file-err" hidden>Add your resume as a DOCX or PDF.</p>
+  <div class="where"><p>Your resume and the job go to Groq, which runs the language model, sometimes under a key a stranger has lent. If Groq is down, a backup provider may be used.</p><p>This site does not store your resume. Your past checks stay in this browser.</p></div></div>
+  <div class="acts"><button class="act ink" id="go"><span>Check my resume</span></button></div></section>
+
+<section class="view" id="v-work"><div class="body">
+  <div class="bar"><h1 tabindex="-1" id="ask-n"></h1></div>
+  <p class="big" id="ask-q"></p><p class="lead" id="ask-p"></p>
+  <div class="write" id="ask-write" hidden><label for="ask-own">Say where, in your own words. This goes into your resume as you write it.</label><textarea id="ask-own"></textarea></div></div>
+  <div><div class="steps"><h2 id="steps-h"></h2><ol id="steps"></ol><span class="pulse" id="pulse" aria-hidden="true"><i></i></span></div><div class="acts" id="ask-acts" style="padding-top:0"></div></div></section>
+
+<section class="view" id="v-lines"><div class="body">
+  <div class="bar"><h1 id="ln-h" tabindex="-1"></h1><button class="plain" id="ln-back">Back one line</button><div class="switch" role="group" aria-label="Which wording to show"><button id="sw-y" aria-pressed="true">Yours</button><button id="sw-t" aria-pressed="false">Suggested</button></div><ul class="ticks" id="ticks" aria-hidden="true"></ul></div>
+  <div id="read"><p class="big" id="sent"></p><div class="notes" id="notes"></div></div>
+  <div class="write" id="ln-write" hidden><label for="ln-own">Your own version</label><textarea id="ln-own"></textarea></div></div>
+  <div class="acts" id="ln-acts"></div></section>
+
+<section class="view long" id="v-scores"><div class="body"><h1 tabindex="-1">Five scores, with the working</h1><p class="lead">Two are counted by code and never change for the same file. Three are a language model’s opinion and can differ between runs.</p><div class="scores" id="scores"></div></div>
+  <div class="acts"><a class="act ink" href="#lines"><span>Go to the lines</span></a><a class="act y" href="#done"><span>See my resume</span></a></div></section>
+
+<section class="view long" id="v-done"><div class="body"><h1 tabindex="-1" id="done-h"></h1><p class="lead" id="done-p"></p>
+  <div class="two"><div class="cv" id="cv"></div><div><h2>We threw these away</h2><p style="margin-bottom:12px">Every suggestion is checked against your resume by code. These failed, so you never saw them as options.</p><ul class="list"><li><b>It added a skill</b>“Worked on Tableau and Looker dashboards…” Looker is not in your resume.</li><li><b>It claimed more responsibility</b>“Led A/B testing of the loyalty emails…” You wrote “Helped with”.</li></ul><div id="later"></div></div></div></div>
+  <div class="acts"><button class="act ink" id="dl"><span>Download</span></button><a class="act t" href="#scores"><span>Scores</span></a><button class="act y" id="again"><span>Change a line</span></button></div></section>
+
+<section class="view" id="v-keys"><div class="body"><p class="count" id="k-n"></p><h1 tabindex="-1" id="k-h"></h1><p class="lead" id="k-p"></p><div id="k-x"></div>
+  <details class="back" id="k-back"><summary>Take back a key you lent</summary><form id="rm-form" novalidate class="f"><label for="rm">Removal token</label><input id="rm" type="text" autocomplete="off" spellcheck="false" aria-describedby="rm-hint rm-out"><p class="hint" id="rm-hint">Starts with remove_. If you lost it, revoke the key in the Groq console. The pool stops using it the first time Groq rejects it.</p><p id="rm-out" role="status" style="font-weight:750"></p><button class="btn">Remove key</button></form></details></div>
+  <div class="acts" id="k-acts"></div></section>
+</main>
+<p class="sr" id="live" aria-live="polite"></p>
+
+<script>
+const $=s=>document.querySelector(s),calm=matchMedia('(prefers-reduced-motion:reduce)');
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const say=t=>{$('#live').textContent='';setTimeout(()=>$('#live').textContent=t,40)};
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+
+/* sample data (fictional). Edits were run through the live app's guard. */
+const JD=`We are a grocery delivery company looking for a Senior Data Analyst to join our operations team.
+
+What you will do
+- Build and maintain dashboards in Tableau or Looker that store and warehouse managers rely on
+- Write clear, efficient SQL against our Snowflake data warehouse
+- Design and analyse A/B testing for pricing and promotions
+- Work with stakeholders in finance, planning and customer service to turn questions into analysis
+- Document data definitions and mentor two junior analysts
+
+What we are looking for
+- 5+ years in data analysis, ideally in retail, logistics or e-commerce
+- Strong SQL and Python, including pandas
+- Experience with forecasting and statistics
+- Clear written communication and stakeholder management
+
+Nice to have
+- dbt or Airflow
+- Experience with supply chain data`;
+const CV=[['h','Summary'],['p','Data analyst with six years of experience in retail and logistics. '],['+','sum'],['h','Experience'],['r','Data Analyst, Northgate Retail Group, Mar 2021 to Present'],['e','r2'],['e','r3'],['e','r4'],['e','r5'],['r','Junior Analyst, Calder Freight, Sep 2018 to Feb 2021'],['b','Made monthly delivery performance reports for the operations team.'],['e','r8'],['e','r9'],['h','Education'],['p','BSc Mathematics, University of Leeds, Sep 2015 to Jun 2018'],['h','Skills'],['p','SQL, PostgreSQL, Python, pandas, Tableau, Excel, A/B testing, data visualization']];
+const E=[
+ {id:'r3',at:'Northgate Retail Group',a:'Worked on Tableau dashboards that are used by regional managers to look at stock levels and returns.',b:'Worked on Tableau dashboards that regional managers use to track stock levels and returns.',why:'Shorter, and the managers who rely on it come first, as they do in the job. We kept “Worked on”, because “Built” would claim more than you wrote.',q:'Did you build any of these yourself? If so, write it yourself and say which.'},
+ {id:'r2',at:'Northgate Retail Group',a:'Responsible for weekly sales reporting in SQL and Excel for 42 stores.',b:'Produce weekly sales reports in SQL and Excel for 42 stores.',why:'Says what you do, not what you were responsible for. Nothing new was added.'},
+ {id:'r4',at:'Northgate Retail Group',a:'Helped with A/B testing of the loyalty emails, which raised repeat purchases by 9%.',b:'Helped with A/B testing of loyalty emails that raised repeat purchases by 9%.',why:'Brings the test and its result together. We kept “Helped”, and the 9% is yours.',q:'What was your part: the design, the analysis or both?'},
+ {id:'r5',at:'Northgate Retail Group',a:'Did data cleaning on supplier files using Python and pandas, cutting manual checks from 6 hours to 1 hour a week.',b:'Cleaned supplier data with Python and pandas, cutting manual checks from 6 hours to 1 hour a week.',why:'Python and pandas come sooner. Both figures are yours.'},
+ {id:'r8',at:'Calder Freight',a:'Was involved in moving reports from spreadsheets to a PostgreSQL database.',b:'Helped move reports from spreadsheets to a PostgreSQL database.',why:'“Was involved in” hides that you did some of the work.',q:'Which part did you move?'},
+ {id:'r9',at:'Calder Freight',a:'Answered data questions from finance, planning and customer service.',b:'Answered data questions from stakeholders in finance, planning and customer service.',why:'“Stakeholders” is the job’s word for the people you worked with. The three teams are yours.'},
+ {id:'sum',at:'Summary',a:'Responsible for reporting, dashboards and helping teams make sense of their numbers.',b:'Produces reports and dashboards, and helps finance, planning and operations teams make sense of their numbers.',why:'Names the teams the job names. All three come from your own lines at Calder Freight.'}];
+const ASK=[['looker','Have you used Looker?'],['snow','Have you used Snowflake?'],['fore','Have you done any forecasting?'],['dbt','Have you used dbt or Airflow?'],['ment','Have you mentored anyone?']];
+const SCORES=[
+ ['89','File check','Counted by code, out of 100.',['Headings 25 of 25, contact details 20 of 20, dates 15 of 15, layout 15 of 15, results 10 of 10.','Length 4 of 15. 169 words is short, so there is little for a search to match.']],
+ ['9','of 21 job terms','Counted by code. Exact terms and common spellings.',['Found: data analysis, SQL, Tableau, A/B testing, customer service, retail, logistics, Python, pandas.','Not found: Looker, Snowflake, data warehouse, pricing, e-commerce, forecasting, statistics, written communication, stakeholder management, dbt, Airflow, supply chain.','Saying yes to our wording will not raise this. An honest rewording can’t add a skill. Only you can, if it’s true.']],
+ ['62','Skills','A model’s opinion, out of 100.',['SQL, Python and testing are shown in use. Warehouse and forecasting work are not mentioned.']],
+ ['68','Experience','A model’s opinion, out of 100.',['Retail and logistics both fit. Nothing yet shows senior work, such as mentoring.']],
+ ['55','Impact','A model’s opinion, out of 100.',['Two lines show a result. Most of the others describe duties.']]];
+$('#scores').innerHTML=SCORES.map(([n,t,h,p])=>`<details><summary><span>${n}</span><span>${t}</span><small>Why</small></summary><div><p><b>${h}</b></p>${p.map(x=>`<p>${x}</p>`).join('')}</div></details>`).join('');
+
+let D={},Y={},i=0,side='yours',writing=false,timer=0;
+const act=(c,t,d)=>`<button class="act ${c}" data-do="${d}"><span>${t}</span></button>`;
+
+/* ---------- words that travel ---------- */
+function toks(a,b){const A=a.split(' '),B=b.split(' '),m=A.length,n=B.length,d=Array.from({length:m+1},()=>Array(n+1).fill(0));
+ for(let x=m;x--;)for(let y=n;y--;)d[x][y]=A[x]===B[y]?d[x+1][y+1]+1:Math.max(d[x+1][y],d[x][y+1]);
+ const ya=[],th=[];let x=0,y=0;while(x<m||y<n){if(x<m&&y<n&&A[x]===B[y]){ya.push([x,A[x]]);th.push([x,B[y]]);x++;y++}else if(x<m&&(y===n||d[x+1][y]>=d[x][y+1])){ya.push([x,A[x]]);x++}else{th.push(['n'+y,B[y],1]);y++}}
+ return{yours:ya,theirs:th}}
+const wordHTML=t=>t.map(([k,w,n])=>`<span class="w ${n?'add':''}" data-k="${k}">${esc(w)}</span>`).join(' ');
+function fit(e){const s=$('#sent');if($('#v-lines').hidden)return;const room=Math.max(200,innerHeight-$('header').offsetHeight-$('#v-lines .bar').offsetHeight-$('#ln-acts').offsetHeight-$('#notes').offsetHeight-86);
+ const keep=s.innerHTML;let lo=38,hi=Math.min(150,innerWidth*.125+8);const T=toks(e.a,e.b);const tall=()=>{let h=0;for(const k of ['yours','theirs']){s.innerHTML=wordHTML(T[k]);h=Math.max(h,s.offsetHeight)}return h};
+ while(hi-lo>2){const mid=(lo+hi)/2;s.style.fontSize=mid+'px';tall()<=room?lo=mid:hi=mid}s.style.fontSize=lo+'px';s.style.minHeight=tall()+'px';s.innerHTML=keep}
+function show(to,animate){const e=E[i],s=$('#sent'),T=toks(e.a,e.b),was=new Map();clearTimeout(timer);animate=animate&&!calm.matches;
+ if(animate)for(const w of s.querySelectorAll('.w'))was.set(w.dataset.k,{r:w.getBoundingClientRect(),w});
+ const box=s.getBoundingClientRect();side=to;document.body.dataset.side=to;$('#sw-y').setAttribute('aria-pressed',to==='yours');$('#sw-t').setAttribute('aria-pressed',to==='theirs');
+ s.innerHTML=wordHTML(T[to]);if(!animate)return;
+ let n=0;const els=[...s.querySelectorAll('.w')].map(w=>[w,w.getBoundingClientRect()]);
+ for(const [w,r] of els){const f=was.get(w.dataset.k);
+  if(f){was.delete(w.dataset.k);const dx=f.r.left-r.left,dy=f.r.top-r.top;if(Math.abs(dx)+Math.abs(dy)>.5)w.animate([{transform:`translate(${dx}px,${dy}px)`},{transform:'none'}],{duration:460,easing:'cubic-bezier(.77,0,.175,1)'})}
+  else w.animate([{opacity:0,transform:'translateY(.3em)'},{opacity:1,transform:'none'}],{duration:260,delay:260+30*n++,easing:'cubic-bezier(.23,1,.32,1)',fill:'backwards'})}
+ for(const {r,w} of was.values()){w.className='w ghost';w.style.left=r.left-box.left+'px';w.style.top=r.top-box.top+'px';w.setAttribute('aria-hidden','true');s.append(w);w.animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(.35em)'}],{duration:180,easing:'ease-out',fill:'forwards'}).onfinish=()=>w.remove()}}
+function line(animate){const e=E[i];writing=false;$('#read').hidden=false;$('#ln-write').hidden=true;$('.switch').hidden=false;
+ $('#ln-h').textContent=`Line ${i+1} of ${E.length}, ${e.at}`;$('#ln-back').hidden=!i;
+ $('#ticks').innerHTML=E.map((x,n)=>`<li class="${D[x.id]?.as||''}" ${n===i?'data-now':''}></li>`).join('');
+ const T=toks(e.a,e.b),kept=new Set(T.theirs.map(x=>x[0])),cut=T.yours.reduce((o,[k,w],n,l)=>{if(!kept.has(k)){const p=l[n-1];p&&!kept.has(p[0])?o[o.length-1]+=' '+w:o.push(w)}return o},[]);
+ $('#notes').innerHTML=`${cut.length?`<p><b>Taken out:</b> ${cut.map(w=>`“${esc(w.replace(/[,.]$/,''))}”`).join(', ')}</p>`:''}<p><b>Why:</b> ${e.why}</p>${e.q?`<p><b>Only you know:</b> ${e.q}</p>`:''}`;
+ acts();fit(e);const s=$('#sent');
+ if(animate&&!calm.matches){side='yours';show('yours');s.animate([{opacity:0,transform:'translateY(48px)'},{opacity:1,transform:'none'}],{duration:300,easing:'cubic-bezier(.23,1,.32,1)'});timer=setTimeout(()=>show('theirs',true),750)}else show('theirs');
+ say(`Line ${i+1} of ${E.length}. You wrote: ${e.a} We suggest: ${e.b}`)}
+function acts(){const h=writing?act('','Cancel','unwrite')+act('ink','Use my version','save'):act('y','Keep mine','mine')+act('t','Use this','use')+act('','Write my own','write');if($('#ln-acts').innerHTML!==h)$('#ln-acts').innerHTML=h}
+$('#sw-y').onclick=ev=>show('yours',ev.detail>0);$('#sw-t').onclick=ev=>show('theirs',ev.detail>0);
+$('#ln-back').onclick=()=>{i--;line(false)};
+$('#ln-acts').onclick=async ev=>{const b=ev.target.closest('[data-do]');if(!b)return;const a=b.dataset.do,e=E[i],mouse=ev.detail>0;clearTimeout(timer);
+ if(a==='write'){writing=true;$('#read').hidden=true;$('.switch').hidden=true;$('#ln-write').hidden=false;document.body.dataset.side='yours';acts();$('#ln-own').value=D[e.id]?.t||e.a;return $('#ln-own').focus()}
+ if(a==='unwrite'){line(false);return $('[data-do=write]').focus()}
+ if(a==='save'){const t=$('#ln-own').value.trim();if(!t)return $('#ln-own').focus();D[e.id]={as:'own',t}}else D[e.id]={as:a,t:a==='use'?e.b:e.a};
+ if(mouse&&!calm.matches&&a!=='save')await $('#sent').animate([{opacity:1,transform:'none'},{opacity:0,transform:'translateY(-40px)'}],{duration:150,easing:'ease-out'}).finished;
+ const next=E.findIndex((x,n)=>n>i&&!D[x.id]),any=next<0?E.findIndex(x=>!D[x.id]):next;if(any<0)return location.hash='done';i=any;line(mouse);if(a==='save')$('[data-do=use]').focus()};
+
+/* ---------- waiting: useful questions, real elapsed time ---------- */
+const STEPS=[['Read your file',.4],['Find job terms',.3],['Score the match',3.4],['Suggest wording',4.6],['Check for made-up claims',.3]];let runId=0,ready=false,q=0,asking=false;
+function askView(){const l=ASK[q],w=$('#ask-write');w.hidden=!asking;$('#ask-p').hidden=asking;
+ if(l){$('#ask-n').textContent=`While you wait, question ${q+1} of ${ASK.length}`;$('#ask-q').textContent=l[1];$('#ask-p').textContent='The job asks for it. Your resume doesn’t say either way, and we won’t guess.'}
+ else{$('#ask-n').textContent='No more questions';$('#ask-q').textContent=ready?'Your lines are ready':'Still working on it';$('#ask-p').textContent=ready?'Start whenever you like.':'You can leave this open. The time below is real.'}
+ $('#ask-acts').innerHTML=asking?act('','Cancel','no-own')+act('ink','Save it','own'):(ready?act('ink','Start the 7 lines','lines')+(l?'':act('t','See my scores','scores')):'')+(l?act('','Yes','yes')+act('y','No','no'):(ready?'':'<button class="act" disabled><span>Waiting for the model</span></button>'))}
+async function run(){const id=++runId;D={};Y={};i=0;q=0;ready=asking=false;$('#pulse').hidden=false;askView();const took=[];
+ for(let n=0;n<=STEPS.length;n++){const t=performance.now(),head=()=>$('#steps-h').textContent=n<STEPS.length?`${STEPS[n][0]}: ${Math.floor((performance.now()-t)/1000)} s so far`:'Done. 7 lines have a suggestion.';head();
+  $('#steps').innerHTML=STEPS.map(([a],k)=>`<li class="${k<n?'done':k===n?'now':''}">${a}${k<n?`, ${took[k].toFixed(1)} s`:k===n?', now':''}</li>`).join('');
+  if(n===STEPS.length)break;const tick=setInterval(head,250);await wait(STEPS[n][1]*1000);clearInterval(tick);if(id!==runId)return;took[n]=(performance.now()-t)/1000}
+ ready=true;$('#pulse').hidden=true;const f=document.activeElement?.dataset?.do;askView();if(f)$(`#ask-acts [data-do="${f}"]`)?.focus();say('Done. 7 lines have a suggestion.')}
+$('#ask-acts').onclick=ev=>{const b=ev.target.closest('[data-do]');if(!b)return;const a=b.dataset.do,mouse=ev.detail>0;if(a==='lines'||a==='scores')return location.hash=a;
+ if(a==='yes'){asking=true;askView();return $('#ask-own').focus()}
+ if(a==='own'){const t=$('#ask-own').value.trim();if(!t)return $('#ask-own').focus();Y[ASK[q][0]]=t;$('#ask-own').value=''}
+ if(a==='no')Y[ASK[q][0]]=false;
+ asking=false;if(a!=='no-own')q++;askView();say($('#ask-q').textContent);($(`#ask-acts [data-do="${a}"]`)||$('#ask-acts .act:not(:disabled)')||$('#ask-n')).focus();
+ if(mouse&&!calm.matches)$('#ask-q').animate([{opacity:0,transform:'translateY(36px)'},{opacity:1,transform:'none'}],{duration:260,easing:'cubic-bezier(.23,1,.32,1)'})};
+
+/* ---------- finish ---------- */
+const val=id=>{const e=E.find(x=>x.id===id),d=D[id];if(!d||d.as==='mine')return esc(e.a);if(d.as==='own')return`<mark class="own">${esc(d.t)}</mark>`;return toks(e.a,e.b).theirs.map(([,w,n])=>n?`<mark>${esc(w)}</mark>`:esc(w)).join(' ').replaceAll('</mark> <mark>',' ')};
+function done(){const v=Object.values(D),c=k=>v.filter(x=>x.as===k).length,left=E.length-v.length,own=Object.values(Y).filter(Boolean);
+ $('#done-h').textContent=left?`${left} ${left===1?'line':'lines'} still undecided`:'Every line is your call';
+ $('#done-p').textContent=`${c('use')} lines use our wording, ${c('mine')} stayed as they were and ${c('own')+own.length} you wrote.${left?' Undecided lines stay as you uploaded them.':''} Blue marks and pink underlines are only here to show you. They are not in the file.`;
+ let h='<h2 class="sr">Your resume</h2><p class="n">Elena Marsh</p><p>Leeds, UK | elena.marsh@example.com | +44 20 7946 0142</p>',ul=false;const close=()=>{if(ul){h+='</ul>';ul=false}},open=()=>{if(!ul){h+='<ul>';ul=true}};
+ for(const [k,t] of CV){if(k==='e'||k==='b'){open();h+=`<li>${k==='e'?val(t):esc(t)}</li>`;continue}close();if(k==='h')h+=`<h3>${t}</h3>`;if(k==='r')h+=`<p><b>${t}</b></p>`;if(k==='p')h+=`<p>${esc(t)}${t.endsWith('. ')?val('sum'):''}</p>`}close();
+ if(own.length)h+=`<h3>Added by you</h3><ul>${own.map(t=>`<li><mark class="own">${esc(t)}</mark></li>`).join('')}</ul>`;$('#cv').innerHTML=h;
+ const no=ASK.filter(([k])=>Y[k]===false).map(([,t])=>t.replace(/^Have you (used|done any|mentored) ?|\?$/g,(m,g)=>g==='mentored'?'mentoring ':'').replace('mentoring anyone','mentoring'));
+ $('#later').innerHTML=no.length?`<h2 style="margin-top:32px">They may ask about these</h2><p>You said no to ${no.join(', ')}. They stay out of your resume. Have an honest answer ready.</p>`:''}
+$('#again').onclick=()=>{i=0;location.hash='lines'};
+$('#dl').onclick=()=>{const t=['PROTOTYPE EXPORT: sample data, text only. The real tool returns your own DOCX or PDF with its formatting.','',$('#cv').innerText].join('\n'),a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain'}));a.download='sample-resume-text-only.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);say('Downloaded a text copy of the sample.')};
+
+/* ---------- forms ---------- */
+let file='';const setFile=n=>{file=n;$('#fname').textContent=n;$('#fhint').textContent=n==='sample-resume.docx'?'Tap to choose a different file':'Prototype: your file was not opened. The sample is used instead.';$('#file-err').hidden=true};
+$('#sample').onclick=()=>{$('#title').value='Senior Data Analyst';$('#jd').value=JD;setFile('sample-resume.docx');location.hash='work'};
+$('#job-form').onsubmit=e=>{e.preventDefault();let f;for(const k of ['jd','title']){const bad=!$('#'+k).value.trim();$(`#${k}-err`).hidden=!bad;$('#'+k).setAttribute('aria-invalid',bad);if(bad)f=k}if(f)return $('#'+f).focus();location.hash='file'};
+$('#drop').onclick=()=>$('#file').click();$('#file').onchange=e=>e.target.files[0]&&setFile(e.target.files[0].name);
+for(const [n,f] of [['dragover',1],['dragleave',0],['drop',0]])$('#drop').addEventListener(n,e=>{e.preventDefault();$('#drop').classList.toggle('over',!!f);if(n==='drop'&&e.dataTransfer.files[0])setFile(e.dataTransfer.files[0].name)});
+$('#go').onclick=()=>{if(!file){$('#file-err').hidden=false;return $('#drop').focus()}location.hash='work'};
+
+/* ---------- keys: one fact per screen, each agreed to on its own ---------- */
+let k=0,token='',lent=false;
+const K=[
+ ['Strangers’ resumes will run on your key','This tool is free because people lend it Groq API keys. Requests take turns across all of them. Other people’s resume text will pass through your Groq account.','I agree to that'],
+ ['It uses up your Groq limits','Every request counts against your limits. If billing is turned on in your Groq account, it can cost you money.','I understand'],
+ ['Make a key just for this','Then you can revoke it in the Groq console without breaking anything else. You will also get a token to remove it here.','I’ve made one']];
+function keys(){const n=$('#k-n'),h=$('#k-h'),p=$('#k-p'),x=$('#k-x'),a=$('#k-acts');x.innerHTML='';$('#k-back').hidden=k===4;document.body.dataset.field=k===4?'yours':'ask';
+ if(k<3){n.textContent=`${k+1} of 4. Sample numbers: ${lent?8:7} keys in the pool, ${lent?7:6} ready now.`;[h.textContent,p.textContent]=K[k];a.innerHTML=(k?act('','Back','back'):'<a class="act" href="#start"><span>Not for me</span></a>')+act('ink',K[k][2],'next')}
+ if(k===3){n.textContent='4 of 4';h.textContent='Now paste the key';p.textContent='We test it with Groq first. If it works, it is encrypted, stored and never shown again. If it doesn’t, nothing is saved.';
+  x.innerHTML='<div class="f" style="margin-top:18px"><label for="gk">Groq API key</label><input id="gk" type="password" autocomplete="off" spellcheck="false" aria-describedby="gk-hint gk-err"><p class="hint" id="gk-hint">Starts with gsk_. This is a prototype, so don’t paste a real key.</p><button class="plain" id="fake">Fill in a made-up key</button><p class="err" id="gk-err" role="alert" hidden></p></div>';
+  $('#fake').onclick=()=>{$('#gk').value='gsk_'+'SAMPLEonly'.repeat(5);$('#gk-err').hidden=true};a.innerHTML=act('','Back','back')+act('ink','I own it. Lend it','lend')}
+ if(k===4){n.textContent='Your key is in the pool';h.textContent='Keep this token';p.textContent='It is the only way to take the key back from this page, and it can’t be shown again.';x.innerHTML=`<p class="token" id="token" translate="no">${token}</p>`;a.innerHTML=act('ink','Copy token','copy')+act('','I’ve saved it','saved')}}
+const kStep=(d,mouse)=>{k=d;keys();$('#k-h').focus({preventScroll:true});scrollTo(0,0);if(mouse&&!calm.matches)$('#k-h').animate([{opacity:0,transform:'translateY(36px)'},{opacity:1,transform:'none'}],{duration:260,easing:'cubic-bezier(.23,1,.32,1)'})};
+$('#k-acts').onclick=async ev=>{const b=ev.target.closest('[data-do]');if(!b)return;const a=b.dataset.do,m=ev.detail>0;
+ if(a==='next')kStep(k+1,m);if(a==='back')kStep(k-1,m);if(a==='saved')kStep(0,m);
+ if(a==='copy'){try{await navigator.clipboard.writeText(token);b.firstChild.textContent='Copied'}catch{getSelection().selectAllChildren($('#token'));b.firstChild.textContent='Selected, copy it'}}
+ if(a==='lend'){const er=$('#gk-err');er.hidden=true;if(!/^gsk_[A-Za-z0-9]{40,80}$/.test($('#gk').value.trim())){er.textContent='That does not look like a Groq key. They start with gsk_ and are at least 44 characters long.';er.hidden=false;return $('#gk').focus()}
+  b.disabled=true;b.firstChild.textContent='Testing with Groq…';await wait(1200);token='remove_SAMPLE'+Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,12);lent=true;kStep(4,m)}};
+$('#rm-form').onsubmit=e=>{e.preventDefault();const o=$('#rm-out');if(!lent||$('#rm').value.trim()!==token){o.textContent='No key matches that token. It may already be removed.';return $('#rm').focus()}lent=false;$('#rm').value='';o.textContent='Your key is out of the pool.';keys()};
+
+/* ---------- views ---------- */
+const VIEWS=['start','job','file','work','lines','scores','done','keys'];
+function go(first){const v=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'start';for(const n of VIEWS)$('#v-'+n).hidden=n!==v;runId++;clearTimeout(timer);
+ document.body.dataset.side=v==='scores'?'theirs':'yours';document.body.dataset.field=v==='work'?'ask':'yours';v==='keys'?$('#nav-keys').setAttribute('aria-current','page'):$('#nav-keys').removeAttribute('aria-current');
+ if(v==='work')run();if(v==='lines')line(!calm.matches);if(v==='done')done();if(v==='keys'){k=0;keys()}
+ scrollTo(0,0);if(first!==true)$(`#v-${v} h1`).focus({preventScroll:true})}
+addEventListener('hashchange',go);let rz;addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(!$('#v-lines').hidden&&!writing)fit(E[i])},120)});
+document.fonts.ready.then(()=>go(true));
+</script>
+</body>
+</html>
