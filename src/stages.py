@@ -356,10 +356,27 @@ def cover_letter(
         "Write 220 to 320 words in 3 or 4 paragraphs, starting with a greeting and ending with a sign-off and the "
         "candidate's name from the resume. Connect two or three real achievements to the job's needs. Use a web note "
         "only if it is clearly about this company. If the candidate lacks a requirement, either leave it out or say "
-        "so honestly. No placeholders in brackets."
+        "so honestly. No placeholders in brackets.\n"
+        "Never raise the candidate's part in something. If the resume says 'worked on', 'helped with' or 'was involved in', "
+        "the letter must say so too: never 'I built', 'I created' or 'I led'."
     )
     result = llm.structured(LetterOutput, system, user, max_tokens=1300, temperature=0.5, session_key=session_key)
+    if too_much := guard.overclaims(result.body, resume):
+        notice = "\n".join(f"- {sentence} ({reason})" for sentence, reason in too_much[:6])
+        try:
+            result = llm.structured(
+                LetterOutput, system,
+                f"{user}\n\n<draft>\n{result.body}\n</draft>\n\nThese sentences in the draft claim more than the resume does:\n{notice}\n\n"
+                "Write the letter again. Correct those sentences to match the resume and keep the rest.",
+                max_tokens=1300, temperature=0.2, session_key=session_key,
+            )
+        except LLMError:
+            pass    # the sentences are cut below instead
     body, removed = guard.drop_invented_numbers(result.body, resume, job_description, notes)
+    for sentence, _ in guard.overclaims(body, resume):
+        body = body.replace(sentence, "", 1)
+        removed += 1
+    body = re.sub(r"[ \t]{2,}", " ", re.sub(r"\n\s*\n\s*(?:\n\s*)*", "\n\n", body)).strip()
     if len(body) < 200:
         raise LLMUnavailable("The draft made claims your resume does not support, so it was discarded. Try again.")
     return {"body": body, "removed": removed, "check": [label(name) for name in guard.new_skills(body, resume)[:6]]}
@@ -384,6 +401,7 @@ def interview(
         points = [
             point.strip() for point in item.talking_points[:4]
             if point.strip() and not guard.unsupported_numbers(point, resume, job_description) and not guard.has_blank(point)
+            and not guard.overclaim(point, resume, first_person=True)
         ]
         questions.append({"question": item.question.strip(), "kind": item.kind, "why": item.why.strip(), "talking_points": points})
     if not questions:

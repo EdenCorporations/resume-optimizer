@@ -392,3 +392,55 @@ def drop_invented_numbers(text: str, *sources: str) -> tuple[str, int]:
         if kept:
             paragraphs.append(" ".join(kept))
     return "\n\n".join(paragraphs), removed
+
+
+# -- free text: letters and talking points ---------------------------------
+
+_MINE = re.compile(r"\b(?:I|I['\u2019]ve|my)\b")
+_NOT_A_CLAIM = re.compile(r"\b(?:would|will|could|can|hope|want|wish|eager|keen|look(?:ing)? forward|interested|plan to|like to|ready to)\b", re.I)
+_BIG_VERB = re.compile(
+    r"\b(?:built|build(?:ing)?|creat(?:ed|ing)|develop(?:ed|ing)|design(?:ed|ing)|implement(?:ed|ing)|deliver(?:ed|ing)|launch(?:ed|ing)|"
+    r"migrat(?:ed|ing)|ran|run(?:ning)?|automat(?:ed|ing)|optimi[sz](?:ed|ing)|engineer(?:ed|ing)|introduc(?:ed|ing)|establish(?:ed|ing)|drove|driving)\b", re.I,
+)
+
+
+def _source_line(sentence: str, resume: str) -> str:
+    """The resume line a sentence is most likely about, or an empty string when none clearly fits."""
+    mine = {stem(word) for word in words(sentence) if word not in FUNCTION and len(word) > 2}
+    best, top = "", 0
+    for line in resume.split("\n"):
+        shared = len(mine & {stem(word) for word in words(line) if word not in FUNCTION and len(word) > 2})
+        if shared > top:
+            best, top = line, shared
+    return best if top >= 2 else ""
+
+
+def overclaim(sentence: str, resume: str, first_person: bool = False) -> str:
+    """Why a sentence claims more than the resume does, or an empty string.
+
+    ``first_person`` is for notes such as talking points, which leave out the "I".
+    """
+    if not (first_person or _MINE.search(sentence)) or _NOT_A_CLAIM.search(sentence):
+        return ""
+    for pattern in _OWNERSHIP.values():
+        claim = re.search(pattern, sentence, re.I)
+        if claim and not re.search(pattern, resume, re.I):
+            return f"The resume never says \u201c{claim.group()}\u201d."
+    claim = _BIG_VERB.search(sentence)
+    if not claim:
+        return ""
+    line = _source_line(sentence, resume)
+    shared = _SHARED_WORK.search(line)
+    if shared and not _SHARED_STILL.search(sentence) and stem(claim.group()) not in stems(line):
+        return f"The resume says \u201c{shared.group()}\u201d, not \u201c{claim.group()}\u201d."
+    return ""
+
+
+def overclaims(text: str, resume: str) -> list[tuple[str, str]]:
+    """Every sentence that claims too much, with the reason."""
+    found = []
+    for paragraph in re.split(r"\n\s*\n", text.strip()):
+        for sentence in _sentences(paragraph.strip()):
+            if reason := overclaim(sentence, resume):
+                found.append((sentence, reason))
+    return found
