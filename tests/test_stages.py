@@ -10,6 +10,7 @@ import pytest
 
 from app import create_app
 from src import ats, guard, keywords, research
+from src.ratelimit import LIMITS
 from tests.conftest import OWNER, groq_key
 
 
@@ -120,8 +121,9 @@ def test_analysis_is_rate_limited(client, body, monkeypatch):
     # Hold the clock still: a run that crosses into the next ten-minute window would get fresh allowance.
     limiter = client.application.extensions["resume_optimizer"].limiter
     monkeypatch.setattr(limiter, "_clock", lambda: 1_000_000.0)
-    codes = [post(client, "ats", body).status_code for _ in range(91)]
-    assert codes.count(200) == 90 and codes[-1] == 429
+    monkeypatch.setitem(LIMITS, "count", (5, 600))
+    codes = [post(client, "ats", body).status_code for _ in range(6)]
+    assert codes.count(200) == 5 and codes[-1] == 429
     assert post(client, "suggestions", body).status_code == 200, "marks counted by code do not use up the model's allowance"
     limited = post(client, "ats", body).get_json()["error"]
     assert limited["code"] == "rate_limited" and limited["retry_after"] > 0

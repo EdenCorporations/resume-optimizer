@@ -10,17 +10,17 @@ from src.storage import MemoryStore, Store, StoreError
 
 logger = logging.getLogger(__name__)
 
-# bucket: (requests, window in seconds)
+# bucket: (requests, window in seconds). Counted per address, and a whole campus can share one.
 LIMITS = {
     "donate": (8, 3600),    # a billing notice or a choice of provider takes a second press
     "identify": (40, 600),
     "remove": (10, 3600),
-    "parse": (20, 600),
-    "reading": (30, 600),
-    "count": (90, 600),     # stages that need no model: marks, comparison, company search
-    "analyze": (90, 600),   # one full analysis makes three model calls, and one stronger line two
-    "generate": (40, 600),
-    "health": (120, 600),
+    "parse": (200, 600),
+    "reading": (300, 600),
+    "count": (900, 600),     # stages that need no model: marks, comparison, company search
+    "analyze": (900, 600),   # one full analysis makes three model calls, and one stronger line two
+    "generate": (400, 600),
+    "health": (1200, 600),
 }
 
 
