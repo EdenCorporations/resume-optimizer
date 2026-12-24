@@ -10,6 +10,7 @@
         <li>Pencil never goes into your file. Only ink does.</li>
         <li>We don’t pencil in skills, numbers or duties you didn’t write.</li>
         <li>{% if readers|length > 1 %}Your resume goes to one or more of these companies, which run the language models: {{ readers[:-1]|join(", ") }} and {{ readers[-1] }}{% else %}Your resume goes to {{ readers[0] if readers else "the company your own key is from" }}, which runs the language model{% endif %}{% if donations %}. Some requests run under a key someone has lent{% endif %}. <a href="/keys#companies">What they do with it</a>. The job title and company are used for a web search. This site does not store your resume.</li>
+        <li>We count the checks done each day, and your department if you tell us. Neither is tied to you or your resume.</li>
       </ul>
     </div>
 
@@ -82,6 +83,24 @@
   </div>
   <div class="case" id="case"></div>
   <div id="report" class="report" aria-live="polite" hidden></div>
+  <div class="dept" id="department" hidden>
+    <form id="department-form" novalidate>
+      <div>
+        <label for="department-pick">At Panimalar? Pick your department.</label>
+        <p class="hint" id="department-why">It shows which departments use the site. We add one to a count. Your name and resume stay out of it.</p>
+      </div>
+      <div class="acts">
+        <select id="department-pick" aria-describedby="department-why department-error">
+          <option value="">Choose one</option>
+          {% for id, name in departments.items() %}<option value="{{ id }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" class="btn">Count me</button>
+      </div>
+      <p class="err" id="department-error" hidden></p>
+    </form>
+    <p id="department-done" tabindex="-1" hidden></p>
+  </div>
   <div class="squared" id="page"></div>
 </div>
 

@@ -11,6 +11,7 @@ import { comparePage } from "./compare.js";
 import { checks, versions } from "./store.js";
 import { ownKey } from "./key.js";
 import { openCover } from "./motion.js";
+import { askDepartment } from "./department.js";
 
 const PAGES = { resume: ["Resume", resumePage], parser: ["Parser", parserPage], letter: ["Letter", letterPage], interview: ["Interview", interviewPage], versions: ["Versions", versionsPage] };
 const AUTO_RETRIES = 2;
@@ -260,9 +261,12 @@ async function rescore() {
 
 function report(message, ...more) {
   const box = $("report");
+  $("department").hidden = true; // that question belongs to the download it came with
   box.hidden = !message;
   box.replaceChildren(...(message ? [el("p", { text: message }), ...more.map((item) => (typeof item === "string" ? el("p", { class: "pen-t", text: item }) : item)), button("Close", () => { report(""); focusBar(); }, "link")] : []));
 }
+
+const downloaded = (message) => { report(message); askDepartment(); };
 
 const focusBar = () => ($("case").querySelector("button:last-of-type") || $("book-title")).focus({ preventScroll: true });
 const plainCopies = () => el("div", { class: "acts" }, button("Plain DOCX", (event) => download("docx", event.currentTarget)), button("Plain PDF", (event) => download("pdf", event.currentTarget)));
@@ -283,7 +287,7 @@ async function download(kind, target) {
       if (kind !== "file") {
         const { blob, name } = await exportDocument({ kind: "resume", format: kind, text: finalText(mine) });
         save(blob, name);
-        report(`Downloaded ${name}, with ${plural(chosen.length, "line")} in ink.`);
+        downloaded(`Downloaded ${name}, with ${plural(chosen.length, "line")} in ink.`);
         return;
       }
       const { blob, name, report: outcome } = await generate(mine.file, chosen);
@@ -293,7 +297,7 @@ async function download(kind, target) {
       const { pencil } = tally(mine);
       const left = pencil ? ` ${plural(pencil, "pencilled line")} stayed out.` : "";
       if (outcome.failed.length) report(`Downloaded ${name} with ${outcome.applied} of ${chosen.length} inked lines.${left} These could not be placed without moving the rest of the page. A plain copy includes them.`, failed, plainCopies());
-      else report(`Downloaded ${name} with ${plural(outcome.applied, "line")} in ink.${left}`);
+      else downloaded(`Downloaded ${name} with ${plural(outcome.applied, "line")} in ink.${left}`);
     } catch (error) {
       if (error.blanks) blanksLeft(error.blanks.map((blank) => ({ text: blank.line })));
       else report(error.message);

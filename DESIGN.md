@@ -85,6 +85,11 @@ All self-hosted under the SIL Open Font License, 127 KB together. The base line 
 | All refused | "All 5 suggestions failed our honesty check, so there is nothing to show." They are listed below | Ask again |
 | None offered | "The model suggested no changes to this resume." | Ask again |
 
+### The department question
+
+It comes right under the report of a download: people are looking there, and they already have their file. It says why we ask.
+Closing the report closes it. A browser that has answered is not asked again.
+
 ### The loan slip
 
 The order is fixed: what lending means, the key, what this company costs and does with prompts, the daily limit, the warning

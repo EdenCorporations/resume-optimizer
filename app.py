@@ -23,6 +23,7 @@ from werkzeug.exceptions import HTTPException
 
 from config import Settings
 from src import ats, compare, documents, exports, placeholders, providers, research, stages
+from src.counts import DEPARTMENTS, Counts
 from src.documents import MIME, BlanksLeft, DocumentError
 from src.donations import BILLED_CAP, MAX_CAP, DonationError, Donations, identify
 from src.keypool import KeyPool
@@ -83,6 +84,7 @@ class Services:
     maintainer: Maintainer
     limiter: RateLimiter
     http: httpx.Client
+    counts: Counts
 
 
 def build_services(settings: Settings, store: Store | None = None, http: httpx.Client | None = None) -> Services:
@@ -100,7 +102,7 @@ def build_services(settings: Settings, store: Store | None = None, http: httpx.C
         settings.max_donated_keys, settings.donations_blocked_reason,
         enabled=settings.donations_enabled, key_providers=settings.key_providers, welcome=maintainer.welcome,
     )
-    return Services(settings, vault, pool, llm, donations, maintainer, RateLimiter(store), http)
+    return Services(settings, vault, pool, llm, donations, maintainer, RateLimiter(store), http, Counts(store))
 
 
 def services() -> Services:
@@ -339,6 +341,7 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
             "index.html", limits=limits, donations=settings.donations_enabled, readers=_reads_resumes(settings),
             prefill=prefilled_title(request.args.get("job_title", "")),
             data={"tones": list(stages.TONES), "blanks": placeholders.PATTERNS, "max_jobs": compare.MAX_JOBS},
+            departments=DEPARTMENTS,
         )
 
     @app.get("/keys")
@@ -423,7 +426,9 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
     @app.post("/api/stage/suggestions")
     @limited("analyze")
     def stage_suggestions():
-        return jsonify(stages.suggestions(services().llm, **_application(_json_body()), session_key=_session_key()))
+        result = stages.suggestions(services().llm, **_application(_json_body()), session_key=_session_key())
+        services().counts.check()
+        return jsonify(result)
 
     @app.post("/api/stage/questions")
     @limited("analyze")
@@ -535,6 +540,19 @@ def create_app(settings: Settings | None = None, store: Store | None = None, htt
             raise ApiError(
                 "This text uses characters the PDF fonts do not cover. Download it as DOCX instead.", "unprintable", 422
             ) from None
+
+    # -- counting --
+
+    @app.post("/api/department")
+    @limited("department")
+    def department():
+        """Add one to a Panimalar department. Only the id is taken, and nothing about who sent it is kept with it."""
+        chosen = _json_body().get("id")
+        if not isinstance(chosen, str) or chosen not in DEPARTMENTS:
+            raise ApiError("Choose a department from the list.", "unknown_department")
+        if not services().counts.department(chosen):
+            raise ApiError("This could not be counted.", "store_unavailable", 503)
+        return jsonify({"counted": True})
 
     # -- key pool --
 

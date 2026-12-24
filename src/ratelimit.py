@@ -21,6 +21,7 @@ LIMITS = {
     "analyze": (900, 600),   # one full analysis makes three model calls, and one stronger line two
     "generate": (400, 600),
     "health": (1200, 600),
+    "department": (600, 600),
 }
 
 

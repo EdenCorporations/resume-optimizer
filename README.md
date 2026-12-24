@@ -183,6 +183,9 @@ The browser calls each stage separately: `/api/parse`, then `/api/reading` and `
 and `suggestions` in parallel. `/api/compare`, `questions`, `strengthen`, `cover-letter` and `interview` run on request. The
 server stores no resumes.
 
+Two numbers are counted in Redis, by the date in India, without a name, address or resume (`src/counts.py`):
+`ro:count:checks:YYYY-MM-DD`, finished suggestions steps, and `ro:count:dept:YYYY-MM:<id>`, departments picked after a download (`POST /api/department`). Neither expires, and no page shows them: read them in Redis.
+
 ## Deploy on Vercel
 
 Vercel detects the Flask app in `app.py` and serves `public/` from its CDN. `vercel.json` sets a 60 second limit.

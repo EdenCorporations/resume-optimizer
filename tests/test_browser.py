@@ -741,3 +741,98 @@ def test_controls_have_names_and_room_to_tap(visit, site):
         assert small == [], name
         ids = page.evaluate("[...document.querySelectorAll('[id]')].map((node) => node.id)")
         assert len(ids) == len(set(ids)), "ids are unique"
+
+
+# -- the department question ------------------------------------------------
+
+
+def department_counts(url):
+    data = url.app.extensions["resume_optimizer"].limiter._store._data
+    return {key.rsplit(":", 1)[1]: value for key, value in data.items() if key.startswith("ro:count:dept:")}
+
+
+def ink_one_line(page, width):
+    open_book(page)
+    expect(page.locator("#department")).to_be_hidden()
+    if width == 375:
+        page.click("text=Use this")
+        for number in range(2, 8):
+            expect(page.locator(".one .where")).to_contain_text(f"Line {number} of 7")
+            page.click("text=Keep mine")
+    else:
+        row(page, FIRST).get_by_role("button", name="Ink it").click()
+
+
+def download_the_ink(page):
+    with page.expect_download():
+        page.get_by_role("button", name="Download the ink").first.click()
+    expect(page.locator("#report")).to_contain_text("with 1 line in ink")
+
+
+@pytest.mark.parametrize("width", [375, 1440])
+def test_a_download_asks_for_the_department_once(visit, site, width):
+    page = visit(site, width)
+    question = page.locator("#department")
+    ink_one_line(page, width)
+    download_the_ink(page)
+    expect(question).to_be_visible()
+    no_sideways_scroll(page)
+    assert question.evaluate("(node) => { const box = node.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight; }"), "seen without scrolling"
+    shot(page, "20-department-question")
+    inside = """(node) => [...node.querySelectorAll('select, button')].every((one) =>
+      one.getBoundingClientRect().right <= node.getBoundingClientRect().right - parseFloat(getComputedStyle(node).paddingRight) + 0.5)"""
+    assert question.evaluate(inside)
+    if width == 375:
+        page.set_viewport_size({"width": 320, "height": 640})
+        no_sideways_scroll(page)
+        assert question.evaluate(inside), "nothing sticks out on the narrowest phone"
+        page.set_viewport_size({"width": 375, "height": SIZES[375]})
+
+    button = question.get_by_role("button", name="Count me")
+    button.press("Enter")
+    expect(question).to_contain_text("Choose a department first.")
+    pick = page.get_by_label("At Panimalar? Pick your department.")
+    expect(pick).to_be_focused()
+    no_sideways_scroll(page)
+    pick.press_sequentially("ECE")
+    expect(pick).to_have_value("ece")
+    page.keyboard.press("Tab")
+    expect(button).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page.locator("#department-done")).to_be_focused()
+    expect(question).to_have_text("Thanks. That\u2019s counted.", use_inner_text=True)
+    shot(page, "21-department-counted")
+
+    download_the_ink(page)
+    expect(question).to_be_hidden()
+    page.reload()
+    download_the_ink(page)
+    expect(question).to_be_hidden()
+    assert department_counts(site) == {"ece": "1"}
+
+
+def test_closing_the_report_closes_the_question_until_the_next_download(visit, site):
+    page = visit(site, 1440)
+    question = page.locator("#department")
+    ink_one_line(page, 1440)
+    download_the_ink(page)
+    page.locator("#report").get_by_role("button", name="Close").click()
+    expect(question).to_be_hidden()
+    download_the_ink(page)
+    expect(question).to_be_visible()
+    page.click("#page-parser")
+    expect(question).to_be_hidden()
+    assert department_counts(site) == {}
+
+
+def test_a_count_that_fails_says_so_and_is_asked_again(visit, site):
+    page = visit(site, 1440)
+    ink_one_line(page, 1440)
+    download_the_ink(page)
+    counts = site.app.extensions["resume_optimizer"].counts
+    counts.department = lambda name: False
+    page.select_option("#department-pick", "cse")
+    page.click("text=Count me")
+    expect(page.locator("#department")).to_have_text("That could not be counted right now. Your download is not affected.", use_inner_text=True)
+    download_the_ink(page)
+    expect(page.locator("#department-form")).to_be_visible()
