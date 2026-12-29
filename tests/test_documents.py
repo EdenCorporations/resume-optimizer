@@ -9,6 +9,10 @@ import zipfile
 import pymupdf
 import pytest
 from docx import Document
+from reportlab.lib.pagesizes import LETTER
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen import canvas
 
 from src import documents, exports
 from src.documents import DocumentError
@@ -222,17 +226,24 @@ def test_pdf_line_with_a_link_is_refused():
     assert not applied and "link" in reason
 
 
-def test_pdf_with_embedded_fonts_from_a_word_processor():
-    """The repository's own sample: Word output with embedded subset fonts."""
-    path = ROOT / "Test results" / "input.pdf"
-    if not path.exists():
-        pytest.skip("sample not present")
-    editor = PdfEditor(path.read_bytes())
-    lines = [line for line in editor.extract_text().split("\n") if len(line) > 70 and "http" not in line][:5]
+def test_pdf_with_embedded_subset_fonts():
+    """Word processors embed only the letters a document uses, so edits must cope with a partial font."""
+    pdfmetrics.registerFont(TTFont("Vera", "Vera.ttf"))  # ships with reportlab
+    buffer = io.BytesIO()
+    page = canvas.Canvas(buffer, pagesize=LETTER)
+    page.setFont("Vera", 9)
+    teams = ["finance", "planning", "delivery", "warehouse", "support"]
+    for row, team in enumerate(teams):
+        page.drawString(60, 700 - 24 * row, f"Prepared weekly reports for the {team} team and explained every change in the numbers.")
+    page.save()
+    editor = PdfEditor(buffer.getvalue())
+    lines = [line for line in editor.extract_text().split("\n") if len(line) > 70]
+    assert len(lines) == len(teams)
     for line in lines:
-        words = line.lstrip("\u2022 ").split()
+        words = line.split()
         assert editor.replace(" ".join(words), " ".join(words[:4] + words[5:]))[0]
-    assert len(PdfEditor(editor.save()).extract_text()) > 1500
+    text = PdfEditor(editor.save()).extract_text()
+    assert all(f"for {team} team" in text for team in teams)
 
 
 # -- endpoints -------------------------------------------------------------
